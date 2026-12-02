@@ -1,0 +1,74 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\PublicApi\Support;
+
+/**
+ * WebVTT → cues. The CMS already validated these files on upload (WebVttValidator);
+ * this parser follows the same rules and simply skips anything it can't read.
+ */
+final class Vtt
+{
+    private const TIME = '/^(?:(\d{1,2}):)?([0-5]\d):([0-5]\d)\.(\d{3})$/';
+
+    /** @return list<array{from: float, to: float, text: string}> */
+    public static function cues(string $raw): array
+    {
+        $raw = str_starts_with($raw, "\xEF\xBB\xBF") ? substr($raw, 3) : $raw;
+        $lines = explode("\n", str_replace(["\r\n", "\r"], "\n", $raw));
+        if (! preg_match('/^WEBVTT/', $lines[0] ?? '')) {
+            return [];
+        }
+
+        $cues = [];
+        $block = [];
+        foreach ([...array_slice($lines, 1), ''] as $line) {
+            if (trim($line) !== '') {
+                $block[] = $line;
+
+                continue;
+            }
+            if ($block !== []) {
+                $cue = self::cue($block);
+                if ($cue !== null) {
+                    $cues[] = $cue;
+                }
+                $block = [];
+            }
+        }
+
+        return $cues;
+    }
+
+    private static function cue(array $block): ?array
+    {
+        if (preg_match('/^(NOTE|STYLE|REGION)\b/', $block[0])) {
+            return null;
+        }
+        $timing = str_contains($block[0], '-->') ? 0 : (str_contains($block[1] ?? '', '-->') ? 1 : null);
+        if ($timing === null) {
+            return null;
+        }
+
+        [$left, $right] = explode('-->', $block[$timing], 2);
+        $from = self::time($left);
+        $to = self::time(preg_split('/\s+/', trim($right))[0] ?? '');
+        $text = trim(strip_tags(implode("\n", array_slice($block, $timing + 1))));
+
+        if ($from === null || $to === null || $to <= $from || $text === '') {
+            return null;
+        }
+
+        return ['from' => $from, 'to' => $to, 'text' => $text];
+    }
+
+    private static function time(string $value): ?float
+    {
+        if (! preg_match(self::TIME, trim($value), $m)) {
+            return null;
+        }
+
+        return ((int) ($m[1] ?: 0)) * 3600 + ((int) $m[2]) * 60 + (int) $m[3] + ((int) $m[4]) / 1000;
+    }
+}

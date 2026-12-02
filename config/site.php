@@ -1,0 +1,42 @@
+<?php
+
+declare(strict_types=1);
+
+return [
+    // Languages the public site is built in. Arabic is the original and always present.
+    'langs' => ['ar', 'en', 'ku', 'syr'],
+
+    // Date-only fields in the CMS (homepage block windows, committee dates) are office dates.
+    'office_timezone' => env('SITE_OFFICE_TIMEZONE', 'Asia/Baghdad'),
+
+    // Folder holding the JSON files for content the CMS does not manage.
+    'content_path' => env('SITE_CONTENT_PATH', base_path('content')),
+
+    // Requests per minute per IP without a valid build token: /health, failed token attempts and
+    // unknown paths share it. Low on purpose (no visitor ever calls this API).
+    'untrusted_per_minute' => (int) env('PUBLIC_API_UNTRUSTED_PER_MINUTE', 30),
+
+    // Required on every endpoint except /health, sent as X-Build-Token by the site's build (never
+    // rate-limited). At least 32 characters (`openssl rand -hex 32`); shorter or unset = every
+    // protected endpoint answers 401. Same value as the Cloudflare Pages build secret.
+    'build_token' => env('PUBLIC_API_BUILD_TOKEN'),
+
+    // Facebook videos (CMS decision C101): only the office's own page(s), comma-separated handles or
+    // page ids as in https://www.facebook.com/<page>/videos/<id>. Empty = no Facebook videos.
+    'facebook_pages' => env('SITE_FACEBOOK_PAGES', ''),
+    // Reel links (https://www.facebook.com/reel/<id>) don't name their page, so their owner can't be
+    // checked from the URL. Off by default (safer); turn on only if the team accepts that.
+    'facebook_reels' => (bool) env('SITE_FACEBOOK_REELS', false),
+
+    'deploy' => [
+        // Cloudflare Pages deploy hook. Secret: never logged and never returned by the API.
+        'hook_url' => env('CLOUDFLARE_PAGES_DEPLOY_HOOK'),
+        // Wait until nothing has changed for this long, so a burst of edits makes one build.
+        'quiet_seconds' => (int) env('DEPLOY_QUIET_SECONDS', 60),
+        // ...but never wait longer than this while edits keep coming.
+        'max_wait_seconds' => (int) env('DEPLOY_MAX_WAIT_SECONDS', 600),
+        'timeout_seconds' => (int) env('DEPLOY_TIMEOUT', 10),
+        // Where the watcher remembers what was last sent (relative to storage/app/private).
+        'state_file' => 'deploy-state.json',
+    ],
+];

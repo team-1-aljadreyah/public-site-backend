@@ -1,0 +1,360 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\PublicApi;
+
+use App\Modules\Cms\CmsFeatures;
+use App\Modules\Cms\CmsTables;
+use App\Modules\Cms\PublicVisibility as V;
+use App\Modules\PublicApi\Support\Safe;
+use App\Modules\PublicApi\Support\Text;
+use Carbon\CarbonInterface;
+use Illuminate\Support\Carbon;
+
+/**
+ * What the CMS manages since its v2 upgrade and our content/ files used to hold: site settings,
+ * SEO defaults, redirects, the government programme and the info pages (citizen affairs, FAQ,
+ * For the Media, accessibility). On a v1 CMS each method returns its empty value.
+ *
+ * Everything is whitelisted field by field: unknown keys are dropped, text is plain text,
+ * e-mail/phone/URL values are checked, and media ids come back as null (DevOps checklist: the
+ * public-media view).
+ */
+final class CmsExtrasRepository
+{
+    /** API page key => info_documents.doc_key */
+    public const INFO_PAGES = ['citizen-affairs' => 'citizenPage', 'faq' => 'faq', 'media-kit' => 'mediaKit', 'accessibility' => 'accessibility'];
+
+    private const CHANNEL_KEYS = ['email', 'hotline', 'whatsapp', 'visit'];
+
+    private const FAQ_TOPICS = ['petitions', 'media', 'documents', 'site'];
+
+    private const PHONE = '/^\+?[0-9 ]{6,20}$/';
+
+    public function __construct(
+        private readonly CmsFeatures $features,
+        private readonly ContentRepository $content,
+    ) {}
+
+    // ------------------------------------------------------------------ settings (view, 4 groups)
+
+    /** @return array{identity: array, contact: array, languages: array, maintenance: array} */
+    public function settings(): array
+    {
+        $groups = [];
+        if ($this->features->settings()) {
+            foreach (V::db()->table(CmsTables::SETTINGS_VIEW)->get(['group_key', 'value_json']) as $row) {
+                // The view only has these groups; checked again here (defence in depth).
+                if (in_array($row->group_key, CmsTables::SETTINGS_GROUPS, true)) {
+                    $groups[$row->group_key] = (array) Text::json($row->value_json, []);
+                }
+            }
+        }
+
+        $identity = $groups['identity'] ?? [];
+        $contact = $groups['contact'] ?? [];
+        $languages = $groups['languages'] ?? [];
+        $maintenance = $groups['maintenance'] ?? [];
+
+        $order = array_values(array_intersect(array_map('strval', (array) ($languages['order'] ?? Text::LANGS)), Text::LANGS));
+        $order = array_values(array_unique([...$order, ...Text::LANGS]));
+        $enabled = array_values(array_intersect($order, array_map('strval', (array) ($languages['enabled'] ?? Text::LANGS))));
+        if (! in_array('ar', $enabled, true)) {
+            array_unshift($enabled, 'ar'); // Arabic is the original: always on.
+        }
+
+        $reason = is_string($maintenance['reason'] ?? null) ? trim($maintenance['reason']) : '';
+
+        return [
+            'identity' => [
+                'siteName' => $this->l($identity['siteName'] ?? null),
+                'officeName' => $this->l($identity['officeName'] ?? null),
+                'footer' => $this->l($identity['footer'] ?? null),
+                'copyright' => $this->l($identity['copyright'] ?? null),
+            ],
+            'contact' => [
+                'email' => $this->email($contact['email'] ?? null),
+                'phone' => $this->phone($contact['phone'] ?? null),
+                'address' => $this->l($contact['address'] ?? null),
+            ],
+            'languages' => ['order' => $order, 'enabled' => $enabled],
+            'maintenance' => [
+                'enabled' => (bool) ($maintenance['on'] ?? false),
+                'message' => $reason !== '' ? mb_substr($reason, 0, 500) : null,
+                'until' => is_string($maintenance['until'] ?? null) ? $this->isoOrNull($maintenance['until']) : null,
+            ],
+        ];
+    }
+
+    // ------------------------------------------------------------------ SEO and redirects
+
+    /** @return array{titleTemplate: array, defaultDescription: array, shareImage: null, sitemapExcluded: list<string>} */
+    public function seo(): array
+    {
+        $row = $this->features->seo()
+            ? V::db()->table('seo_settings')->orderBy('id')->first(['title_template_json', 'description_json', 'share_image_id', 'sitemap_excluded_json'])
+            : null;
+
+        return [
+            // CMS placeholders: {title} (the page) and {site} (identity.siteName).
+            'titleTemplate' => $this->l(Text::json($row?->title_template_json, [])),
+            'defaultDescription' => $this->l(Text::json($row?->description_json, [])),
+            // A media library id in the CMS: null until the public-media view exists.
+            'shareImage' => null,
+            'sitemapExcluded' => array_values(array_intersect(
+                array_map('strval', (array) Text::json($row?->sitemap_excluded_json, [])),
+                SiteRepository::SECTIONS,
+            )),
+        ];
+    }
+
+    /**
+     * Redirects for the site's _redirects file. The CMS accepts "//host" targets; we don't:
+     * every from/to goes through the same rules as everything else, and bad ones are dropped.
+     *
+     * @return list<array{from: string, to: string, status: int}>
+     */
+    public function redirects(): array
+    {
+        if (! $this->features->seo()) {
+            return [];
+        }
+
+        $out = [];
+        foreach (V::db()->table('seo_redirects')->orderBy('from_path')->limit(5000)->get(['from_path', 'to_path', 'code']) as $row) {
+            $from = Safe::href($row->from_path);
+            $to = Safe::href($row->to_path);
+            $status = (int) $row->code;
+            $sitePath = static fn (?string $p): bool => $p !== null && str_starts_with($p, '/');
+            if (! $sitePath($from) || $to === null || str_starts_with($to, 'mailto:') || ! in_array($status, [301, 302], true)) {
+                continue;
+            }
+            $out[] = ['from' => $from, 'to' => $to, 'status' => $status];
+        }
+
+        return $out;
+    }
+
+    // ------------------------------------------------------------------ programme
+
+    /** @return list<array<string, mixed>> live programme files, in the CMS's order */
+    public function programme(CarbonInterface $now): array
+    {
+        if (! $this->features->programme()) {
+            return [];
+        }
+
+        $db = V::db();
+        $versions = $db->table('programme_file_versions')
+            ->join('programme_files', 'programme_files.id', '=', 'programme_file_versions.programme_id')
+            ->where('programme_file_versions.version_type', 'live')
+            ->orderBy('programme_files.sort_order')->orderBy('programme_files.id')
+            ->limit(500)
+            ->get(['programme_file_versions.id', 'programme_file_versions.programme_id', 'programme_file_versions.slug',
+                'programme_file_versions.icon', 'programme_file_versions.stage', 'programme_file_versions.committee_id']);
+        if ($versions->isEmpty()) {
+            return [];
+        }
+        $ids = $versions->pluck('id')->all();
+
+        $texts = [];
+        foreach ($db->table('programme_file_translations')->whereIn('version_id', $ids)->get(['version_id', 'lang', 'title', 'goal']) as $r) {
+            $texts[$r->version_id]['title'][$r->lang] = $r->title;
+            $texts[$r->version_id]['goal'][$r->lang] = $r->goal;
+        }
+        $steps = [];
+        foreach ($db->table('programme_file_steps')->whereIn('version_id', $ids)->orderBy('sort_order')
+            ->get(['version_id', 'text_ar', 'text_en', 'text_ku', 'text_syr']) as $r) {
+            $steps[$r->version_id][] = Text::fromColumns($r, 'text');
+        }
+        $slugs = $this->content->slugs($now);
+        $news = [];
+        foreach ($db->table('programme_file_news')->whereIn('version_id', $ids)->orderBy('sort_order')->get(['version_id', 'content_id']) as $r) {
+            if (isset($slugs[$r->content_id])) {
+                $news[$r->version_id][] = $slugs[$r->content_id];
+            }
+        }
+        // A linked committee only if it is live, by its public slug.
+        $committees = V::liveCommittees()->get(['committee_id', 'slug'])->pluck('slug', 'committee_id')->all();
+
+        $out = [];
+        foreach ($versions as $v) {
+            $slug = is_string($v->slug) && preg_match('/^[a-z0-9]+(?:-[a-z0-9]+)*$/', $v->slug) ? $v->slug : null;
+            $out[] = [
+                'id' => $v->programme_id,
+                'slug' => $slug,
+                // Fixed set (CMS contract C49).
+                'icon' => in_array($v->icon, ['services', 'digital', 'economy', 'admin', 'health', 'education', 'security', 'energy'], true) ? $v->icon : null,
+                'stage' => in_array($v->stage, ['planning', 'underway', 'delivered'], true) ? $v->stage : null,
+                'title' => Text::l($texts[$v->id]['title'] ?? []),
+                'goal' => Text::l($texts[$v->id]['goal'] ?? []),
+                'steps' => $steps[$v->id] ?? [],
+                'committee' => $v->committee_id !== null ? ($committees[$v->committee_id] ?? null) : null,
+                'news' => $news[$v->id] ?? [],
+            ];
+        }
+
+        return $out;
+    }
+
+    // ------------------------------------------------------------------ info pages
+
+    /** @return list<string> API keys of the published info pages */
+    public function infoPageKeys(): array
+    {
+        if (! $this->features->infoPages()) {
+            return [];
+        }
+        $published = V::db()->table('info_documents')->whereNotNull('live_json')->pluck('doc_key')->all();
+
+        return array_keys(array_filter(self::INFO_PAGES, static fn (string $doc): bool => in_array($doc, $published, true)));
+    }
+
+    /** @return array<string, mixed>|null the published page, or null */
+    public function infoPage(string $key): ?array
+    {
+        $doc = self::INFO_PAGES[$key] ?? null;
+        if ($doc === null || ! $this->features->infoPages()) {
+            return null;
+        }
+        $live = Text::json(V::db()->table('info_documents')->where('doc_key', $doc)->value('live_json'), null);
+        if (! is_array($live)) {
+            return null; // never published
+        }
+
+        return ['key' => $key, 'source' => 'cms', ...match ($doc) {
+            'citizenPage' => $this->citizenPage($live),
+            'faq' => ['items' => $this->faq($live)],
+            'mediaKit' => $this->mediaKit($live),
+            'accessibility' => $this->accessibility($live),
+        }];
+    }
+
+    private function citizenPage(array $p): array
+    {
+        $channels = [];
+        foreach (array_slice((array) ($p['channels'] ?? []), 0, 10) as $ch) {
+            if (! is_array($ch) || ! ($ch['visible'] ?? false) || ! in_array($ch['key'] ?? null, self::CHANNEL_KEYS, true)) {
+                continue;
+            }
+            $raw = is_string($ch['value'] ?? null) ? trim($ch['value']) : '';
+            $value = match ($ch['key']) {
+                'email' => $this->email($raw),
+                'hotline', 'whatsapp' => $this->phone($raw),
+                default => $raw !== '' ? mb_substr($raw, 0, 200) : null,
+            };
+            $channels[] = ['key' => $ch['key'], 'value' => $value, 'note' => $this->l($ch['note'] ?? null)];
+        }
+
+        return [
+            'intro' => $this->l($p['intro'] ?? null),
+            'channels' => $channels,
+            'conditions' => $this->list($p['conditions'] ?? []),
+        ];
+    }
+
+    private function faq(array $items): array
+    {
+        $out = [];
+        foreach (array_slice(array_values($items), 0, 200) as $row) {
+            if (! is_array($row) || ! in_array($row['topic'] ?? null, self::FAQ_TOPICS, true)) {
+                continue;
+            }
+            $q = $this->l($row['q'] ?? null);
+            $a = $this->l($row['a'] ?? null);
+            if ($q['ar'] === '' || $a['ar'] === '') {
+                continue;
+            }
+            $id = is_string($row['id'] ?? null) && preg_match('/^[A-Za-z0-9_-]{1,64}$/', $row['id']) ? $row['id'] : null;
+            $out[] = ['id' => $id, 'topic' => $row['topic'], 'q' => $q, 'a' => $a];
+        }
+
+        return $out;
+    }
+
+    private function mediaKit(array $p): array
+    {
+        $blocks = [];
+        foreach (array_slice((array) ($p['blocks'] ?? []), 0, 50) as $b) {
+            if (! is_array($b)) {
+                continue;
+            }
+            $blocks[] = [
+                'id' => is_string($b['id'] ?? null) && preg_match('/^[A-Za-z0-9_-]{1,64}$/', $b['id']) ? $b['id'] : null,
+                'title' => $this->l($b['title'] ?? null),
+                'text' => $this->l($b['text'] ?? null),
+                // Media library ids: null until the public-media view exists.
+                'files' => null,
+            ];
+        }
+        $contact = is_array($p['contact'] ?? null) ? $p['contact'] : [];
+
+        return [
+            'intro' => $this->l($p['intro'] ?? null),
+            'blocks' => $blocks,
+            'contact' => [
+                'email' => $this->email($contact['email'] ?? null),
+                'phone' => $this->phone($contact['phone'] ?? null),
+                'note' => $this->l($contact['note'] ?? null),
+            ],
+            'usage' => $this->l($p['usage'] ?? null),
+        ];
+    }
+
+    private function accessibility(array $p): array
+    {
+        $reviewed = is_string($p['reviewed'] ?? null) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $p['reviewed']) ? $p['reviewed'] : null;
+
+        return [
+            'commitment' => $this->l($p['commitment'] ?? null),
+            'supports' => $this->list($p['supports'] ?? []),
+            'limitations' => $this->list($p['limitations'] ?? []),
+            'reviewed' => $reviewed,
+        ];
+    }
+
+    // ------------------------------------------------------------------ helpers
+
+    private function l(mixed $value): array
+    {
+        return Text::l(is_array($value) ? $value : []);
+    }
+
+    /** @return list<array> non-empty localized items */
+    private function list(mixed $items): array
+    {
+        $out = [];
+        foreach (array_slice(is_array($items) ? array_values($items) : [], 0, 100) as $item) {
+            $l = $this->l($item);
+            if ($l['ar'] !== '') {
+                $out[] = $l;
+            }
+        }
+
+        return $out;
+    }
+
+    private function email(mixed $value): ?string
+    {
+        $value = is_string($value) ? trim($value) : '';
+
+        return $value !== '' && strlen($value) <= 191 && filter_var($value, FILTER_VALIDATE_EMAIL) ? $value : null;
+    }
+
+    private function phone(mixed $value): ?string
+    {
+        $value = is_string($value) ? trim($value) : '';
+
+        return preg_match(self::PHONE, $value) ? $value : null;
+    }
+
+    private function isoOrNull(string $value): ?string
+    {
+        try {
+            return Text::iso(Carbon::parse($value, 'UTC')->utc()->format('Y-m-d H:i:s'));
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+}

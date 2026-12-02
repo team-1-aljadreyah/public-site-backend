@@ -1,0 +1,26 @@
+# Document root of the API. Only index.php, robots.txt and favicon.ico live here.
+Options -Indexes -MultiViews
+ServerSignature Off
+
+<IfModule mod_headers.c>
+    # Don't advertise PHP or server versions.
+    Header always unset X-Powered-By
+    Header unset X-Powered-By
+</IfModule>
+
+# Never serve dotfiles (.env, .git, .htaccess…) even if one is copied here by mistake.
+<FilesMatch "^\.">
+    Require all denied
+</FilesMatch>
+RedirectMatch 404 "/\.(?!well-known/)"
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    # No trailing-slash redirect here on purpose: Laravel's stock rule turns "//evil.example/"
+    # into "Location: //evil.example" (an open redirect). The API has no use for it.
+
+    # Send every request that isn't a real file to the front controller.
+    RewriteCond %{REQUEST_FILENAME} !-f
+    RewriteRule ^ index.php [L]
+</IfModule>

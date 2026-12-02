@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd"
+         bootstrap="vendor/autoload.php"
+         colors="true"
+>
+    <testsuites>
+        <testsuite name="Feature">
+            <directory>tests/Feature</directory>
+        </testsuite>
+        <!-- Real MySQL 8 server; skipped unless MYSQL_IT_HOST is set (see the test file). -->
+        <testsuite name="Integration">
+            <directory>tests/Integration</directory>
+        </testsuite>
+    </testsuites>
+    <source>
+        <include>
+            <directory>app</directory>
+        </include>
+    </source>
+    <php>
+        <env name="APP_ENV" value="testing"/>
+        <!-- Production-like: errors must never show a debug page. -->
+        <env name="APP_DEBUG" value="false"/>
+        <env name="APP_MAINTENANCE_DRIVER" value="file"/>
+        <env name="BCRYPT_ROUNDS" value="4"/>
+        <env name="BROADCAST_CONNECTION" value="null"/>
+        <env name="CACHE_STORE" value="array"/>
+        <env name="DB_CONNECTION" value="cms"/>
+        <env name="CMS_DB_DRIVER" value="sqlite"/>
+        <env name="CMS_DB_DATABASE" value=":memory:"/>
+        <env name="CLOUDFLARE_PAGES_DEPLOY_HOOK" value=""/>
+        <env name="PUBLIC_API_BUILD_TOKEN" value=""/>
+        <env name="SITE_FACEBOOK_PAGES" value=""/>
+        <env name="SITE_FACEBOOK_REELS" value="false"/>
+        <env name="DEPLOY_QUIET_SECONDS" value="60"/>
+        <env name="DEPLOY_MAX_WAIT_SECONDS" value="600"/>
+        <env name="MAIL_MAILER" value="array"/>
+        <env name="QUEUE_CONNECTION" value="sync"/>
+        <env name="SESSION_DRIVER" value="array"/>
+        <env name="PULSE_ENABLED" value="false"/>
+        <env name="TELESCOPE_ENABLED" value="false"/>
+        <env name="NIGHTWATCH_ENABLED" value="false"/>
+    </php>
+</phpunit>

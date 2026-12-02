@@ -1,0 +1,194 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\PublicApi\Support;
+
+/**
+ * Last server-side check before the public site. Nothing from the CMS database or the content
+ * files is trusted to be clean (a CMS bug, a hand-edited row or an import could put anything there),
+ * so every rich-text body and every link/URL is re-checked here, more strictly than the CMS does.
+ *
+ * - Tiptap: only allowlisted nodes, marks and attributes survive; everything else is dropped
+ *   (unknown nodes with their content, unknown attributes silently). Depth and size are capped.
+ * - Links: https://, mailto:, or a site path "/…" that is not "//…" or "/\…" (protocol-relative
+ *   tricks). Plain http:// is dropped: the site is https only.
+ * - Image sources: https:// or a site path, same rule.
+ * Plain strings are always plain text; the site must render them as text, never as HTML.
+ */
+final class Safe
+{
+    private const NODES = ['doc', 'paragraph', 'text', 'heading', 'bulletList', 'orderedList', 'listItem', 'blockquote',
+        'horizontalRule', 'hardBreak', 'table', 'tableRow', 'tableHeader', 'tableCell', 'image'];
+
+    private const MARKS = ['bold', 'italic', 'underline', 'link'];
+
+    private const ALIGNS = ['left', 'center', 'right', 'justify'];
+
+    private const MAX_DEPTH = 24;
+
+    private const MAX_NODES = 20000;
+
+    /** A site path ("/news/x"), never "//host" or "/\host". */
+    private const SITE_PATH = '#^/(?![/\\\\])[^\s<>"\'`]*$#';
+
+    private const HTTPS = '#^https://[a-z0-9.-]+(?::\d+)?(?:[/?\#][^\s<>"\'`]*)?$#i';
+
+    /** YouTube is refused everywhere (decision C22): links, pictures, menus, redirects, videos. */
+    private const BLOCKED_HOSTS = '/(^|\.)(youtube\.com|youtu\.be|youtube-nocookie\.com|youtubekids\.com|ytimg\.com|googlevideo\.com)$/i';
+
+    public static function blockedHost(string $url): bool
+    {
+        $host = strtolower((string) parse_url($url, PHP_URL_HOST));
+
+        return $host !== '' && preg_match(self::BLOCKED_HOSTS, rtrim($host, '.')) === 1;
+    }
+
+    public static function href(mixed $value): ?string
+    {
+        if (! is_string($value)) {
+            return null;
+        }
+        $value = trim($value);
+        if (preg_match(self::SITE_PATH, $value)) {
+            return $value;
+        }
+        if (preg_match(self::HTTPS, $value)) {
+            return self::blockedHost($value) ? null : $value;
+        }
+
+        return preg_match('#^mailto:[^\s<>"\'`:/\\\\]+@[^\s<>"\'`/\\\\]+$#i', $value) ? $value : null;
+    }
+
+    public static function src(mixed $value): ?string
+    {
+        if (! is_string($value)) {
+            return null;
+        }
+        $value = trim($value);
+
+        if (preg_match(self::SITE_PATH, $value)) {
+            return $value;
+        }
+
+        return preg_match(self::HTTPS, $value) && ! self::blockedHost($value) ? $value : null;
+    }
+
+    /** https:// only (external links in settings, people websites), never YouTube. */
+    public static function httpsUrl(mixed $value): ?string
+    {
+        if (! is_string($value)) {
+            return null;
+        }
+        $value = trim($value);
+
+        return preg_match(self::HTTPS, $value) && ! self::blockedHost($value) ? $value : null;
+    }
+
+    /** A placeholder/key name such as an ArtKind ("podium"), never a URL or markup. */
+    public static function name(mixed $value): ?string
+    {
+        return is_string($value) && preg_match('/^[a-z][a-z0-9_-]{0,63}$/i', $value) ? $value : null;
+    }
+
+    /** @return array{type: string, content: list<array>} */
+    public static function doc(mixed $doc): array
+    {
+        $empty = ['type' => 'doc', 'content' => [['type' => 'paragraph']]];
+        if (! is_array($doc) || ($doc['type'] ?? 'doc') !== 'doc' || ! is_array($doc['content'] ?? null)) {
+            return $empty;
+        }
+
+        $budget = self::MAX_NODES;
+        $content = self::children($doc['content'], 1, $budget);
+
+        return ['type' => 'doc', 'content' => $content !== [] ? $content : $empty['content']];
+    }
+
+    private static function children(array $nodes, int $depth, int &$budget): array
+    {
+        $out = [];
+        foreach ($nodes as $node) {
+            if ($budget <= 0) {
+                break;
+            }
+            $clean = is_array($node) ? self::node($node, $depth, $budget) : null;
+            if ($clean !== null) {
+                $out[] = $clean;
+            }
+        }
+
+        return $out;
+    }
+
+    private static function node(array $node, int $depth, int &$budget): ?array
+    {
+        $type = $node['type'] ?? null;
+        if (! is_string($type) || ! in_array($type, self::NODES, true) || $type === 'doc' || $depth > self::MAX_DEPTH) {
+            return null;
+        }
+        $budget--;
+        $out = ['type' => $type];
+        $attrs = is_array($node['attrs'] ?? null) ? $node['attrs'] : [];
+
+        if ($type === 'text') {
+            if (! is_string($node['text'] ?? null) || $node['text'] === '') {
+                return null;
+            }
+            $out['text'] = $node['text'];
+            $marks = self::marks($node['marks'] ?? []);
+            if ($marks !== []) {
+                $out['marks'] = $marks;
+            }
+
+            return $out;
+        }
+
+        $clean = [];
+        if ($type === 'heading') {
+            $clean['level'] = ($attrs['level'] ?? 2) === 3 ? 3 : 2;
+        }
+        if (in_array($type, ['paragraph', 'heading'], true) && in_array($attrs['textAlign'] ?? null, self::ALIGNS, true)) {
+            $clean['textAlign'] = $attrs['textAlign'];
+        }
+        if ($type === 'image') {
+            $src = self::src($attrs['src'] ?? null);
+            if ($src === null) {
+                return null;
+            }
+            $clean['src'] = $src;
+            $clean['alt'] = is_string($attrs['alt'] ?? null) ? $attrs['alt'] : '';
+        }
+        if ($clean !== []) {
+            $out['attrs'] = $clean;
+        }
+
+        if (! in_array($type, ['image', 'horizontalRule', 'hardBreak'], true) && is_array($node['content'] ?? null)) {
+            $out['content'] = self::children($node['content'], $depth + 1, $budget);
+        }
+
+        return $out;
+    }
+
+    private static function marks(mixed $marks): array
+    {
+        $out = [];
+        foreach (is_array($marks) ? $marks : [] as $mark) {
+            $type = is_array($mark) ? ($mark['type'] ?? null) : null;
+            if (! is_string($type) || ! in_array($type, self::MARKS, true)) {
+                continue;
+            }
+            if ($type !== 'link') {
+                $out[] = ['type' => $type];
+
+                continue;
+            }
+            $href = self::href($mark['attrs']['href'] ?? null);
+            if ($href !== null) {
+                $out[] = ['type' => 'link', 'attrs' => ['href' => $href]];
+            }
+        }
+
+        return $out;
+    }
+}

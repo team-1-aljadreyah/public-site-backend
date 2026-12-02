@@ -1,0 +1,145 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Cms;
+
+use Illuminate\Support\Facades\Schema;
+
+/**
+ * Every CMS table and column this app reads, which is also exactly what the read-only database
+ * user is granted (`site:grants-sql`; an integration test runs every endpoint and the watcher with
+ * only these grants).
+ *
+ * CORE exists in every CMS schema; V2 was added by the CMS's 2026-12-01 upgrade (CmsFeatures
+ * switches each v2 feature on when it is readable).
+ *
+ * Deliberately never granted: users, sessions, roles, audit_logs, petitions*, contact_messages*,
+ * newsletter*, sms/email outboxes, content_comments, content_versions, person_versions,
+ * person_translations/positions, publication_deployments, failed_operations, the tags and menus
+ * tables, people's email/website/portrait/return_note/status columns, media storage details
+ * (disk, bucket, object_key, file name), and cms_settings itself (its secret_encrypted column holds
+ * the SMTP password; the settings we need come through SETTINGS_VIEW, which only has 4 groups).
+ *
+ * Column grants can't filter ROWS: draft rows of the granted tables are readable by this user. What
+ * is public is decided in code (PublicVisibility), which is why every query goes through it.
+ */
+final class CmsTables
+{
+    public const CORE = [
+        'content_items' => ['id', 'type', 'status', 'category_id', 'art', 'video_id', 'publish_at', 'expire_at', 'fields_json', 'files_json', 'updated_at'],
+        'content_translations' => ['content_id', 'lang', 'status', 'title', 'summary', 'body_json', 'seo_slug', 'seo_title', 'seo_description', 'published_at', 'updated_at'],
+        'content_people' => ['content_id', 'person_id', 'role', 'sort_order'],
+        'content_tags' => ['content_id', 'tag_id'],
+        'categories' => ['id', 'parent_id', 'sort_order', 'active'],
+        'category_translations' => ['category_id', 'lang', 'name', 'slug'],
+        'tag_translations' => ['tag_id', 'lang', 'name', 'slug'],
+        // The approved snapshot is the CMS's public record of a person. It also contains email and
+        // website; the API leaves email out (SiteRepository::people).
+        'people' => ['id', 'code', 'approved_snapshot_json'],
+        'media_assets' => ['id', 'kind', 'art', 'visibility', 'updated_at'],
+        'media_translations' => ['media_id', 'lang', 'alt'],
+        // source_url: the Rumble page or Facebook video link (public links by nature).
+        'media_videos' => ['media_id', 'source_url', 'embed_url', 'oembed_status', 'transcript_ar', 'transcript_en', 'transcript_ku', 'transcript_syr', 'updated_at'],
+        'media_captions' => ['media_id', 'lang', 'vtt_content', 'updated_at'],
+        'menu_versions' => ['menu_key', 'version_type', 'snapshot_json'],
+        'homepage_versions' => ['id', 'version_type', 'published_at'],
+        'homepage_blocks' => ['id', 'version_id', 'block_uid', 'kind', 'enabled', 'sort_order', 'title_ar', 'title_en', 'title_ku', 'title_syr', 'start_date', 'end_date', 'source_types_json', 'source_category_id', 'item_count', 'config_json'],
+        'homepage_block_items' => ['block_id', 'item_kind', 'sort_order', 'content_id', 'art', 'payload_json'],
+        'committees' => ['id', 'published_at'],
+        'committee_versions' => ['id', 'committee_id', 'version_type', 'slug', 'status', 'formed_date', 'art', 'updated_at'],
+        'committee_translations' => ['version_id', 'lang', 'name', 'task'],
+        'committee_duties' => ['version_id', 'sort_order', 'text_ar', 'text_en', 'text_ku', 'text_syr'],
+        'committee_members' => ['version_id', 'sort_order', 'title_ar', 'title_en', 'title_ku', 'title_syr'],
+        'committee_news' => ['version_id', 'content_id', 'sort_order'],
+    ];
+
+    /** Added by the CMS's 2026-12-01 upgrade; merged per table with CORE. */
+    public const V2 = [
+        'content_items' => ['noindex'],
+        'content_translations' => ['live', 'live_snapshot_json'],
+        'programme_files' => ['id', 'sort_order', 'published_at'],
+        'programme_file_versions' => ['id', 'programme_id', 'version_type', 'slug', 'icon', 'stage', 'committee_id', 'updated_at'],
+        'programme_file_translations' => ['version_id', 'lang', 'title', 'goal'],
+        'programme_file_steps' => ['version_id', 'sort_order', 'text_ar', 'text_en', 'text_ku', 'text_syr'],
+        'programme_file_news' => ['version_id', 'content_id', 'sort_order'],
+        // Only the published version (live_json); never the draft.
+        'info_documents' => ['doc_key', 'live_json', 'published_at'],
+        'seo_settings' => ['id', 'title_template_json', 'description_json', 'share_image_id', 'sitemap_excluded_json', 'updated_at'],
+        'seo_redirects' => ['from_path', 'to_path', 'code'],
+    ];
+
+    /** A view over cms_settings with only the groups the public site shows (created by site:grants-sql, v2). */
+    public const SETTINGS_VIEW = 'public_site_settings';
+
+    /** The cms_settings groups the view exposes. Never 'email' (SMTP host/user), 'meta' or 'content'. */
+    public const SETTINGS_GROUPS = ['identity', 'contact', 'languages', 'maintenance'];
+
+    public const SETTINGS_VIEW_COLUMNS = ['group_key', 'value_json', 'updated_at'];
+
+    /**
+     * @return array<string, list<string>> table => columns, for one schema version
+     */
+    public static function columns(string $version = 'v2'): array
+    {
+        if ($version === 'v1') {
+            return self::CORE;
+        }
+
+        $all = self::CORE;
+        foreach (self::V2 as $table => $columns) {
+            $all[$table] = array_values(array_unique([...($all[$table] ?? []), ...$columns]));
+        }
+
+        return $all;
+    }
+
+    /** SQL (MySQL 8.0) that creates the settings view; run by a MySQL admin, then granted to our user. */
+    public static function settingsViewSql(string $db): string
+    {
+        $groups = implode(', ', array_map(static fn (string $g): string => "'{$g}'", self::SETTINGS_GROUPS));
+
+        return "CREATE OR REPLACE ALGORITHM=MERGE SQL SECURITY DEFINER VIEW `{$db}`.`".self::SETTINGS_VIEW.'` AS '
+            .'SELECT `group_key`, `value_json`, `updated_at` FROM `'.$db.'`.`cms_settings` '
+            ."WHERE `group_key` IN ({$groups})";
+    }
+
+    /**
+     * What's missing for each schema level. Core problems break the app; v2 problems only switch
+     * features off.
+     *
+     * @return array{core: list<string>, v2: list<string>}
+     */
+    public static function missing(): array
+    {
+        $schema = Schema::connection('cms');
+        $views = [];
+        try {
+            $views = array_column($schema->getViews(), 'name');
+        } catch (\Throwable) {
+        }
+        $check = static function (array $tables) use ($schema, $views): array {
+            $missing = [];
+            foreach ($tables as $table => $columns) {
+                if (! $schema->hasTable($table) && ! in_array($table, $views, true)) {
+                    $missing[] = $table;
+
+                    continue;
+                }
+                $present = array_map('strtolower', $schema->getColumnListing($table));
+                foreach ($columns as $column) {
+                    if (! in_array(strtolower($column), $present, true)) {
+                        $missing[] = "{$table}.{$column}";
+                    }
+                }
+            }
+
+            return $missing;
+        };
+
+        return [
+            'core' => $check(self::CORE),
+            'v2' => $check([...self::V2, self::SETTINGS_VIEW => self::SETTINGS_VIEW_COLUMNS]),
+        ];
+    }
+}

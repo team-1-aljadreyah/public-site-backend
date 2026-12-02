@@ -1,0 +1,23 @@
+# Safety net for a common cPanel mistake: the whole project uploaded INTO the web root instead of
+# pointing the document root at public/. Everything is then sent to public/, and the project's
+# own files (.env, .git, storage, vendor, content, composer.*, docs…) can't be downloaded.
+# With the correct setup (document root = public/) this file is never read.
+Options -Indexes -MultiViews
+ServerSignature Off
+
+<FilesMatch "^\.">
+    Require all denied
+</FilesMatch>
+<FilesMatch "\.(env|json|lock|md|xml|yml|yaml|log|sql|sh)$">
+    Require all denied
+</FilesMatch>
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteRule "(^|/)\." - [R=404,L]
+    RewriteRule "^(app|bootstrap|config|content|database|docs|routes|scripts|storage|tests|vendor)(/|$)" - [R=404,L]
+    RewriteRule "^(?!public/)(.*)$" "public/$1" [L]
+</IfModule>
+<IfModule !mod_rewrite.c>
+    Require all denied
+</IfModule>

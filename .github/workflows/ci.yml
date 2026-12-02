@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The CMS's original schema and its 2026-12-01 upgrade.
+        cms-schema: [v1, v2]
+    name: test (CMS schema ${{ matrix.cms-schema }})
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: ci-root-only
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -pci-root-only"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.4"
+          extensions: mbstring, pdo_mysql, pdo_sqlite, intl
+          coverage: none
+      - run: composer install --no-interaction --no-progress --prefer-dist
+      - run: composer audit
+      - run: cp .env.example .env && php artisan key:generate
+      - name: Content files are valid
+        run: php artisan site:check-content
+      - name: Code style
+        run: vendor/bin/pint --test
+      - name: Tests (SQLite + real MySQL 8)
+        run: php vendor/bin/pest
+        env:
+          CMS_TEST_SCHEMA: ${{ matrix.cms-schema }}
+          MYSQL_IT_HOST: 127.0.0.1
+          MYSQL_IT_PORT: 3306
+          MYSQL_IT_PASSWORD: ci-root-only

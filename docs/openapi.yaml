@@ -1,0 +1,296 @@
+openapi: 3.1.0
+info:
+  title: Public Site API (read)
+  version: 2.0.0
+  description: |
+    Read-only API that the public website's static build calls (contract: docs/backend.md).
+    Published content only. Every endpoint except /health needs the X-Build-Token header.
+    All text comes in four languages (ar, en, ku, syr); a language that isn't public is null.
+    Dates are ISO 8601 UTC. Rich text is Tiptap JSON, never HTML; every other string is plain text.
+servers:
+  - url: https://{apiHost}/api/v1
+    variables:
+      apiHost:
+        default: api.example.gov.iq
+security:
+  - buildToken: []
+components:
+  securitySchemes:
+    buildToken:
+      type: apiKey
+      in: header
+      name: X-Build-Token
+      description: Shared secret held by the Cloudflare Pages build only (never NEXT_PUBLIC_).
+  parameters:
+    page:
+      name: page
+      in: query
+      required: false
+      schema: { type: integer, minimum: 1, maximum: 100000, default: 1 }
+  responses:
+    Unauthenticated:
+      description: Missing or wrong build token.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    NotFound:
+      description: Not found (or not public).
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Validation:
+      description: Invalid query parameter.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    RateLimited:
+      description: Too many requests without a valid build token.
+      headers:
+        Retry-After: { schema: { type: integer } }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+  schemas:
+    Error:
+      type: object
+      required: [message, code]
+      properties:
+        message: { type: string }
+        code: { type: string, enum: [BAD_REQUEST, UNAUTHENTICATED, NOT_FOUND, METHOD_NOT_ALLOWED, VALIDATION, RATE_LIMITED, SERVER_ERROR] }
+        errors: { type: object, additionalProperties: { type: string } }
+    Lang: { type: string, enum: [ar, en, ku, syr] }
+    L:
+      type: object
+      required: [ar, en, ku, syr]
+      properties:
+        ar: { type: string }
+        en: { type: [string, 'null'] }
+        ku: { type: [string, 'null'] }
+        syr: { type: [string, 'null'] }
+    Image:
+      type: object
+      required: [src, width, height]
+      properties:
+        src: { type: string, format: uri, description: 'Public https URL.' }
+        width: { type: [integer, 'null'] }
+        height: { type: [integer, 'null'] }
+    Doc:
+      type: object
+      description: Tiptap JSON (docs/backend.md §2.1). Allowed nodes and marks only.
+      required: [type, content]
+      properties:
+        type: { const: doc }
+        content: { type: array, items: { type: object } }
+    Paged:
+      type: object
+      required: [page, perPage, total, pages]
+      properties:
+        page: { type: integer }
+        perPage: { type: integer, const: 200 }
+        total: { type: integer }
+        pages: { type: integer }
+    Texts:
+      type: object
+      required: [title, summary, seo]
+      properties:
+        title: { type: string }
+        summary: { type: string }
+        seo:
+          type: object
+          properties:
+            slug: { type: [string, 'null'] }
+            title: { type: string }
+            description: { type: string }
+        body: { $ref: '#/components/schemas/Doc' }
+    Cue:
+      type: object
+      properties:
+        from: { type: number }
+        to: { type: number }
+        text: { type: string }
+    Video:
+      type: object
+      required: [id, platform, url]
+      properties:
+        id: { type: string }
+        platform: { type: string, enum: [rumble, facebook] }
+        url: { type: string, format: uri }
+        embedUrl: { type: [string, 'null'] }
+        rumbleId: { type: [string, 'null'] }
+        art: { type: [string, 'null'] }
+        cover: { oneOf: [{ $ref: '#/components/schemas/Image' }, { type: 'null' }] }
+        length: { type: [string, 'null'] }
+        captions:
+          type: object
+          additionalProperties: { oneOf: [{ type: array, items: { $ref: '#/components/schemas/Cue' } }, { type: 'null' }] }
+        transcript: { $ref: '#/components/schemas/L' }
+    ContentItem:
+      type: object
+      required: [id, slug, type, section, publishAt, texts]
+      properties:
+        id: { type: string }
+        slug: { type: string }
+        type: { type: string, enum: [news, activity, visit, statement, speech, decision, announcement, page] }
+        section: { type: string, enum: [news, activities, visits, statements, speeches, decisions, announcements, pages] }
+        publishAt: { type: string, format: date-time }
+        updated: { type: string, format: date-time }
+        categoryId: { type: string }
+        tags: { type: array, items: { type: string } }
+        noindex: { type: boolean }
+        art: { type: [string, 'null'] }
+        cover: { oneOf: [{ $ref: '#/components/schemas/Image' }, { type: 'null' }] }
+        photos: { type: array, items: { $ref: '#/components/schemas/Image' } }
+        texts:
+          type: object
+          properties:
+            ar: { $ref: '#/components/schemas/Texts' }
+            en: { oneOf: [{ $ref: '#/components/schemas/Texts' }, { type: 'null' }] }
+            ku: { oneOf: [{ $ref: '#/components/schemas/Texts' }, { type: 'null' }] }
+            syr: { oneOf: [{ $ref: '#/components/schemas/Texts' }, { type: 'null' }] }
+        fields: { type: object, description: 'visit: place, party; decision: doc {no, kind, issued}; announcement: level, until.' }
+        files:
+          type: array
+          items:
+            type: object
+            properties:
+              name: { type: string }
+              kind: { type: [string, 'null'] }
+              size: { type: [string, 'null'] }
+              url: { type: 'null' }
+        video: { oneOf: [{ $ref: '#/components/schemas/Video' }, { type: 'null' }] }
+        people:
+          type: array
+          items:
+            type: object
+            properties:
+              personId: { type: string }
+              role: { type: string, enum: [participant, speaker, mentioned] }
+paths:
+  /health:
+    get:
+      summary: Liveness (no token)
+      security: []
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { ok: { const: true } } } } } }
+        '503': { description: The CMS database is unreachable. }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /site:
+    get:
+      summary: Identity, contact, languages, maintenance, SEO, redirects, social links, menus, categories, tags
+      responses:
+        '200': { description: Site, content: { application/json: { schema: { type: object } } } }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+  /homepage:
+    get:
+      summary: Live homepage blocks in the CMS's order; item blocks per language
+      responses:
+        '200': { description: Blocks, content: { application/json: { schema: { type: object, properties: { blocks: { type: array, items: { type: object } } } } } } }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+  /content:
+    get:
+      summary: Public content items, newest first (no bodies)
+      parameters:
+        - { $ref: '#/components/parameters/page' }
+        - name: type
+          in: query
+          schema: { type: string, enum: [news, activity, visit, statement, speech, decision, announcement, page] }
+      responses:
+        '200':
+          description: One page of items
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: '#/components/schemas/Paged' }
+                  - type: object
+                    properties:
+                      items: { type: array, items: { $ref: '#/components/schemas/ContentItem' } }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '422': { $ref: '#/components/responses/Validation' }
+  /content/{slug}:
+    get:
+      summary: One public item with its bodies
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema: { type: string, pattern: '^[a-z0-9]+(?:-[a-z0-9]+)*$' }
+      responses:
+        '200': { description: Item, content: { application/json: { schema: { $ref: '#/components/schemas/ContentItem' } } } }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /videos:
+    get:
+      summary: Every playable library video (Rumble, the office's Facebook page)
+      parameters:
+        - { $ref: '#/components/parameters/page' }
+      responses:
+        '200':
+          description: One page of videos
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: '#/components/schemas/Paged' }
+                  - type: object
+                    properties:
+                      videos:
+                        type: array
+                        items:
+                          allOf:
+                            - { $ref: '#/components/schemas/Video' }
+                            - type: object
+                              properties:
+                                contentSlug: { type: [string, 'null'] }
+                                type: { type: [string, 'null'] }
+                                publishAt: { type: [string, 'null'] }
+                                title: { oneOf: [{ $ref: '#/components/schemas/L' }, { type: 'null' }] }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+  /people:
+    get:
+      summary: Approved officials (never e-mail)
+      responses:
+        '200': { description: People, content: { application/json: { schema: { type: object } } } }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+  /committees:
+    get:
+      summary: Live committees
+      responses:
+        '200': { description: Committees, content: { application/json: { schema: { type: object } } } }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+  /programme:
+    get:
+      summary: Live programme files in the CMS's order
+      responses:
+        '200': { description: Programme, content: { application/json: { schema: { type: object } } } }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+  /pages:
+    get:
+      summary: Keys of the published fixed pages
+      responses:
+        '200': { description: Keys, content: { application/json: { schema: { type: object, properties: { pages: { type: array, items: { type: string } } } } } } }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+  /pages/{key}:
+    get:
+      summary: One fixed page (citizen-affairs, faq, media-kit, accessibility, biography, or a file page)
+      parameters:
+        - name: key
+          in: path
+          required: true
+          schema: { type: string, pattern: '^[a-z0-9]+(?:-[a-z0-9]+)*$' }
+      responses:
+        '200': { description: Page, content: { application/json: { schema: { type: object } } } }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /albums:
+    get:
+      summary: Photo albums (file in this repo)
+      responses:
+        '200': { description: Albums, content: { application/json: { schema: { type: object } } } }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+  /downloads:
+    get:
+      summary: Downloads center (file in this repo)
+      responses:
+        '200': { description: Downloads, content: { application/json: { schema: { type: object } } } }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
