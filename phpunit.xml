@@ -33,6 +33,10 @@
         <env name="PUBLIC_API_BUILD_TOKEN" value=""/>
         <env name="SITE_FACEBOOK_PAGES" value=""/>
         <env name="SITE_MEDIA_BASE_URL" value=""/>
+        <env name="FORMS_INTAKE_URL" value=""/>
+        <env name="FORMS_INTAKE_KEY" value=""/>
+        <env name="TURNSTILE_SECRET_KEY" value=""/>
+        <env name="FORMS_ALLOWED_ORIGINS" value="https://mp.ama8.uk"/>
         <env name="SITE_FACEBOOK_REELS" value="false"/>
         <env name="DEPLOY_QUIET_SECONDS" value="60"/>
         <env name="DEPLOY_MAX_WAIT_SECONDS" value="600"/>

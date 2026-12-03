@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Middleware;
 
+use App\Modules\Forms\FormGuard;
 use App\Support\Exceptions\ApiException;
 use Closure;
 use Illuminate\Http\Request;
@@ -37,6 +38,10 @@ class GuardRequests
             RateLimiter::hit($key, 60);
         }
 
+        // POST only on the form paths; everything else is read-only.
+        if ($request->getMethod() === 'POST' && FormGuard::isFormPath($request)) {
+            return $next($request);
+        }
         if (! in_array($request->getMethod(), ['GET', 'HEAD'], true)) {
             throw new ApiException(405, 'This API is read-only.', 'METHOD_NOT_ALLOWED', headers: ['Allow' => 'GET, HEAD']);
         }

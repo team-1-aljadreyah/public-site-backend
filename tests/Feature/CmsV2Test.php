@@ -47,11 +47,11 @@ it('shows the last approved translation while it is being re-edited, never the d
         'live' => true, 'live_snapshot_json' => snapshot('Approved title', 'approved-slug'),
     ]);
 
-    $item = $this->getJson('/api/v1/content/approved-slug')->assertOk()->json();
+    $item = $this->getJson('/api/v1/public/content/approved-slug')->assertOk()->json();
 
     expect($item['texts']['en']['title'])->toBe('Approved title')
         ->and($item['texts']['en']['summary'])->toBe('Approved title summary')
-        ->and($item['texts']['en']['body']['content'][0]['content'][0]['text'])->toBe('Approved title body')
+        ->and($item['texts']['en']['body'])->toContain('Approved title body')
         ->and($item['texts']['en']['seo'])->toBe(['slug' => 'approved-slug', 'title' => 'Approved title seo', 'description' => ''])
         ->and(json_encode($item))->not->toContain('DRAFT');
 });
@@ -62,7 +62,7 @@ it('drops a re-edited translation that has no snapshot, and one that was never a
     cmsTranslation('c_1', 'en', $this->now, ['status' => 'draft', 'title' => 'DRAFT', 'live' => false]);
     cmsTranslation('c_1', 'ku', $this->now, ['status' => 'review', 'title' => 'DRAFT', 'live' => true, 'live_snapshot_json' => null]);
 
-    $item = $this->getJson('/api/v1/content/c-1')->assertOk()->json();
+    $item = $this->getJson('/api/v1/public/content/c-1')->assertOk()->json();
 
     expect($item['texts']['en'])->toBeNull()->and($item['texts']['ku'])->toBeNull();
 });
@@ -93,7 +93,7 @@ it('resolves the v2 homepage: hero welcome, ticker items, citizen band', functio
     $block(['block_uid' => 'b3', 'kind' => 'ticker', 'sort_order' => 1, 'item_count' => 6, 'source_types_json' => '["news","announcement"]']);
     $block(['block_uid' => 'b7', 'kind' => 'citizenBand', 'sort_order' => 2]);
 
-    $blocks = collect($this->getJson('/api/v1/homepage')->assertOk()->json('blocks'))->keyBy('id');
+    $blocks = collect($this->getJson('/api/v1/public/homepage')->assertOk()->json('blocks'))->keyBy('id');
 
     expect($blocks['b1']['welcome'])->toBe(['ar' => 'أهلاً بكم', 'en' => 'Welcome', 'ku' => null, 'syr' => null])
         ->and($blocks['b1']['slides'])->toBe([])
@@ -109,7 +109,7 @@ it('accepts the programme section and drops terms (v2 menu sections)', function 
         ['id' => 'b', 'label' => ['ar' => 'الشروط'], 'target' => ['kind' => 'section', 'section' => 'terms']],
     ])]);
 
-    $main = $this->getJson('/api/v1/site')->assertOk()->json('menus.main');
+    $main = $this->getJson('/api/v1/public/menus')->assertOk()->json('menus.main');
 
     expect(array_column($main, 'href'))->toBe(['/programme']);
 });
@@ -132,7 +132,7 @@ it('serves identity, contact, languages and maintenance from the settings view',
     v2Only($this);
     seedSettings();
 
-    $site = $this->getJson('/api/v1/site')->assertOk()->json();
+    $site = $this->getJson('/api/v1/public/settings')->assertOk()->json();
 
     expect($site['identity']['siteName'])->toBe(['ar' => 'المكتب', 'en' => 'The Office', 'ku' => null, 'syr' => null])
         ->and($site['contact'])->toBe(['email' => 'info@example.gov.iq', 'phone' => '+964 1 000 0000', 'address' => ['ar' => 'بغداد', 'en' => null, 'ku' => null, 'syr' => null]])
@@ -144,7 +144,7 @@ it('never reads the email group or the SMTP secret, not even through the view', 
     v2Only($this);
     seedSettings();
 
-    $all = json_encode($this->getJson('/api/v1/site')->json());
+    $all = json_encode($this->getJson('/api/v1/public/settings')->json());
     expect($all)->not->toContain('SECRET')->not->toContain('perPage');
 
     // The view itself has no email/content rows and no secret column.
@@ -158,7 +158,7 @@ it('checks contact values and ignores bad ones', function () {
     v2Only($this);
     cms()->table('cms_settings')->insert(['group_key' => 'contact', 'value_json' => json_encode(['email' => 'not-an-email', 'phone' => 'call <script>', 'address' => ['ar' => '<b>x</b>']])]);
 
-    $contact = $this->getJson('/api/v1/site')->json('contact');
+    $contact = $this->getJson('/api/v1/public/settings')->json('contact');
 
     expect($contact['email'])->toBeNull()->and($contact['phone'])->toBeNull()
         ->and($contact['address']['ar'])->toBe('<b>x</b>'); // plain text: the site renders it as text
@@ -184,7 +184,7 @@ it('serves SEO defaults from the CMS; the share image (a media id) is null for n
     cms()->table('seo_settings')->insert(['id' => 'default', 'title_template_json' => json_encode(['ar' => '{title} | {site}', 'en' => '{title} | {site}']),
         'description_json' => json_encode(['ar' => 'وصف']), 'share_image_id' => 'm_01abc', 'sitemap_excluded_json' => json_encode(['search', 'nope', 'privacy'])]);
 
-    $seo = $this->getJson('/api/v1/site')->json('seo');
+    $seo = $this->getJson('/api/v1/public/settings')->json('seo');
 
     expect($seo)->toBe([
         'titleTemplate' => ['ar' => '{title} | {site}', 'en' => '{title} | {site}', 'ku' => null, 'syr' => null],
@@ -208,7 +208,7 @@ it('serves the live programme only, in order, with live committee slugs and publ
     cms()->table('programme_file_steps')->insert(['version_id' => $a, 'sort_order' => 0, 'text_ar' => 'خطوة', 'text_en' => 'Step', 'text_ku' => '', 'text_syr' => '']);
     cms()->table('programme_file_news')->insert([['version_id' => $a, 'content_id' => 'c_news', 'sort_order' => 0], ['version_id' => $a, 'content_id' => 'c_draft', 'sort_order' => 1]]);
 
-    $files = $this->getJson('/api/v1/programme')->assertOk()->json('files');
+    $files = $this->getJson('/api/v1/public/programme')->assertOk()->json('files');
 
     expect(array_column($files, 'id'))->toBe(['pf_a', 'pf_b'])
         ->and($files[0])->toMatchArray(['slug' => 'digital', 'icon' => 'digital', 'stage' => 'underway', 'committee' => 'services-committee', 'news' => ['c-news']])
@@ -234,9 +234,11 @@ it('serves the published info pages, whitelisted field by field', function () {
         'blocks' => [['id' => 'logo', 'title' => ['ar' => 'الشعار'], 'text' => [], 'mediaIds' => ['m_private_1']]]]);
     $doc('accessibility', null); // never published
 
-    expect($this->getJson('/api/v1/pages')->json('pages'))->toBe(['citizen-affairs', 'faq', 'media-kit']);
+    expect($this->getJson('/api/v1/public/info-pages')->json('pages'))->toBe(['media-kit']); // faq and citizen-page have their own paths
+    $this->getJson('/api/v1/public/info-pages/faq')->assertNotFound();
+    $this->getJson('/api/v1/public/info-pages/citizen-affairs')->assertNotFound();
 
-    $citizen = $this->getJson('/api/v1/pages/citizen-affairs')->assertOk()->json();
+    $citizen = $this->getJson('/api/v1/public/citizen-page')->assertOk()->json();
     expect($citizen['source'])->toBe('cms')
         ->and($citizen['channels'])->toBe([
             ['key' => 'email', 'value' => 'citizen@example.gov.iq', 'note' => ['ar' => 'بريد', 'en' => null, 'ku' => null, 'syr' => null]],
@@ -245,9 +247,9 @@ it('serves the published info pages, whitelisted field by field', function () {
         ->and($citizen['conditions'])->toHaveCount(1)
         ->and(json_encode($citizen))->not->toContain('hackerField')->not->toContain('DRAFT');
 
-    expect(array_column($this->getJson('/api/v1/pages/faq')->json('items'), 'id'))->toBe(['q1']);
-    expect($this->getJson('/api/v1/pages/media-kit')->json('blocks.0'))->toMatchArray(['id' => 'logo', 'files' => []]);
-    $this->getJson('/api/v1/pages/accessibility')->assertNotFound();
+    expect(array_column($this->getJson('/api/v1/public/faq')->json('items'), 'id'))->toBe(['q1']);
+    expect($this->getJson('/api/v1/public/info-pages/media-kit')->json('blocks.0'))->toMatchArray(['id' => 'logo', 'files' => []]);
+    $this->getJson('/api/v1/public/info-pages/accessibility')->assertNotFound();
 });
 
 // ---------------------------------------------------------------- 5. pictures: https URLs only, media ids null
@@ -255,7 +257,7 @@ it('serves the published info pages, whitelisted field by field', function () {
 it('returns https picture URLs, never other schemes, and null for media ids', function (string $art, ?string $artOut, ?string $src) {
     cmsContent('c_1', $this->now, ['art' => $art]);
 
-    $item = $this->getJson('/api/v1/content/c-1')->assertOk()->json();
+    $item = $this->getJson('/api/v1/public/content/c-1')->assertOk()->json();
 
     expect($item['art'])->toBe($artOut)
         ->and($item['cover'])->toBe($src === null ? null : ['src' => $src, 'width' => null, 'height' => null]);
@@ -276,7 +278,7 @@ it('gives people an https portrait or null', function () {
         ['id' => 'p_2', 'code' => 'P-2', 'kind' => 'minister', 'approved_snapshot_json' => json_encode(['name' => ['ar' => 'ب'], 'portrait' => 'm_01kxyz'])],
     ]);
 
-    $people = collect($this->getJson('/api/v1/people')->json('people'))->keyBy('id');
+    $people = collect($this->getJson('/api/v1/public/people')->json('people'))->keyBy('id');
 
     expect($people['p_1']['portrait'])->toBe(['src' => 'https://media.example.gov.iq/p.jpg', 'width' => null, 'height' => null])
         ->and($people['p_2']['portrait'])->toBeNull();
@@ -289,7 +291,7 @@ it('returns noindex', function () {
     cmsContent('c_hidden', $this->now, ['noindex' => true]);
     cmsContent('c_open', $this->now);
 
-    $items = collect($this->getJson('/api/v1/content')->json('items'))->pluck('noindex', 'id');
+    $items = collect($this->getJson('/api/v1/public/content')->json('items'))->pluck('noindex', 'id');
 
     expect($items->all())->toEqual(['c_hidden' => true, 'c_open' => false]);
 });
@@ -303,10 +305,10 @@ it('on the original CMS schema, the v2 parts are simply empty', function () {
     cmsContent('c_1', $this->now);
     cmsTranslation('c_1', 'en', $this->now, ['status' => 'draft']);
 
-    expect($this->getJson('/api/v1/programme')->assertOk()->json('files'))->toBe([])
-        ->and($this->getJson('/api/v1/pages')->json('pages'))->toBe([])
-        ->and($this->getJson('/api/v1/site')->json('maintenance'))->toBe(['enabled' => false, 'message' => null, 'until' => null])
-        ->and($this->getJson('/api/v1/content/c-1')->json())->texts->en->toBeNull()->noindex->toBeFalse();
+    expect($this->getJson('/api/v1/public/programme')->assertOk()->json('files'))->toBe([])
+        ->and($this->getJson('/api/v1/public/info-pages')->json('pages'))->toBe([])
+        ->and($this->getJson('/api/v1/public/settings')->json('maintenance'))->toBe(['enabled' => false, 'message' => null, 'until' => null])
+        ->and($this->getJson('/api/v1/public/content/c-1')->json())->texts->en->toBeNull()->noindex->toBeFalse();
     $this->artisan('site:check-cms-schema')->expectsOutputToContain('v2 features are off')->assertSuccessful();
     $this->artisan('site:check-cms-schema', ['--require-v2' => true])->assertFailed();
 });

@@ -1,9 +1,12 @@
 # Forms design (spec section 3): contact, petitions, newsletter
 
-**Status: design only, nothing built.** Waiting for the CMS owner to say where submissions are stored.
-Everything below holds whichever storage option is chosen.
+**Status: built, forwarding to the CMS (option A, agreed).** The endpoints validate, check Turnstile and
+limits, and forward each submission to the CMS's internal intake ([intake-contract.md](intake-contract.md),
+our draft). Nothing is stored here. Until the intake URL and key are configured, every form answers
+`503 NOT_AVAILABLE` ("Not available yet."). The exact request and answer formats for the site are in
+[backend.md](backend.md) §5 and [openapi.yaml](openapi.yaml).
 
-## 1. Where submissions go (the CMS owner decides)
+## 1. Where submissions go (decided: option A)
 
 The CMS already has the staff side (petition handling, contact messages, newsletter subscribers) but no
 way for the public to submit. Options, safest first:
@@ -14,17 +17,19 @@ way for the public to submit. Options, safest first:
 | B. Write-only DB user | A second MySQL user with `INSERT` only on the intake tables. | Must encrypt phones the way the CMS reads them, i.e. hold the CMS's `APP_KEY` (which also decrypts every staff 2FA secret). | Not recommended for that reason, unless the CMS switches phone encryption to a public key we encrypt with (sealed box) and only the CMS can decrypt. |
 | C. Our own store | We keep submissions and the CMS reads them from us. | Personal data, files, retention, backups, a second key to protect. | Most work and most risk on the internet-facing app. |
 
-## 2. Endpoints (browser → this API)
+## 2. Endpoints (browser → this API → CMS)
 
-| Call | Body | Success |
-|---|---|---|
-| `POST /api/v1/forms/contact` | JSON: `name`, `email`, `phone?`, `subject`, `message`, `agree: true`, `turnstile` | `201 { "reference": "C-2026-000124", "received": "<ISO UTC>" }` |
-| `POST /api/v1/forms/petitions` | multipart: `name`, `phone`, `governorate`, `kind`, `subject`, `text`, `agree: true`, `files[]`, `turnstile` | `201 { "reference": "P-2026-000124", "received": "<ISO UTC>" }` |
-| `POST /api/v1/forms/newsletter` | JSON: `email`, `lang`, `turnstile` | `202 { "status": "pending" }`, always the same answer (no address enumeration) |
-| `GET /api/v1/forms/newsletter/confirm?token=…` / `…/unsubscribe?token=…` | from the e-mail links | a redirect to the site's thank-you page |
+| Call | Body | Success | Forwarded to |
+|---|---|---|---|
+| `POST /api/v1/public/contact-messages` | JSON | `201 { reference, received }` | `/internal/intake/contact` |
+| `POST /api/v1/public/petitions` | multipart, `files[]` | `201 { reference, received }` | `/internal/intake/petition` (files streamed) |
+| `POST /api/v1/public/newsletter/subscribe` | JSON | `202 { status: "pending" }` always | `/internal/intake/newsletter` `action: subscribe` |
+| `POST /api/v1/public/newsletter/confirm` | JSON `{ token }` | `200 { status: "confirmed" }` | `action: confirm` |
+| `POST /api/v1/public/newsletter/unsubscribe` | JSON `{ token }` | `200 { status: "unsubscribed" }` | `action: unsubscribe` |
 
-These are separate from the read endpoints: no build token (the browser calls them), but their own
-CORS, Turnstile and limits. They never return anything stored.
+The CMS sends the confirmation and newsletter e-mails; their links point to the site's pages, which post
+the token here. No build token on these paths (the browser calls them); their own CORS, Origin check,
+Turnstile and limits instead.
 
 ## 3. Validation: 422 in the CMS's format
 
@@ -39,12 +44,14 @@ CORS, Turnstile and limits. They never return anything stored.
 | `phone` (petition: required; contact: optional) | Iraqi mobile, normalised to `07XXXXXXXXX` (`+964`/`00964` accepted), `^07[3-9]\d{8}$` | `required`, `badPhone` |
 | `governorate` | one of the 19 keys (`baghdad`, `basra`, …), never a label | `required`, `invalid` |
 | `kind` | `request \| appeal \| complaint \| suggestion` | `required`, `invalid` |
-| `subject` | 5–200 | `required`, `tooShort`, `tooLong` |
+| `subject` (petition) | 5–200 | `required`, `tooShort`, `tooLong` |
+| `subject` (contact) | `general \| media \| suggestion \| complaint` | `required`, `invalid` |
 | `text` (petition) | 30–3000 after trimming | `required`, `tooShort`, `tooLong` |
 | `message` (contact) | 20–3000 | `required`, `tooShort`, `tooLong` |
 | `agree` | must be `true` | `required` |
 | `files[]` | see §5 | `tooMany`, `tooBig`, `badType` |
 | `turnstile` | verified server-side | `required`, `captcha` |
+| any other field | refused | `unknown` |
 | `lang` | `ar \| en \| ku \| syr` | `invalid` |
 
 All text is plain text: trimmed, control characters removed, stored as typed, never rendered as HTML.
@@ -54,11 +61,13 @@ Unknown fields are refused (`422`). The whole request is capped (petition 16 MB,
 
 - **Cloudflare Turnstile**, checked on the server for every submission (`siteverify` with the secret from
   `.env`, never in the site). Accept only `success`, the expected `hostname` (the site's domain) and
-  `action` (`contact` / `petition` / `newsletter`), each token once. If Turnstile can't be reached, refuse
-  (fail closed) with `503`.
+  `action` (`contact` / `petition` / `newsletter`); Cloudflare refuses a token used twice. If Turnstile
+  can't be reached, refuse (fail closed) with `503`. Confirm/unsubscribe need no Turnstile: the e-mailed
+  token is the proof.
 - **Limits** (per IP; IPv6 per /64), on top of the general limit:
-  petitions 3/hour and 6/day; contact 5/hour; newsletter 5/hour. Also per normalised phone: 2 petitions/day;
-  per e-mail: 3 contact messages/day, 1 newsletter mail per 10 minutes. Over the limit: `429` with `Retry-After`.
+  petitions 3/hour and 6/day; contact 5/hour; newsletter 5/hour; confirm/unsubscribe 10/hour. Also per
+  normalised phone: 2 petitions/day; per e-mail: 3 contact messages/day, 1 newsletter mail per 10 minutes
+  (phones and e-mails only as keyed hashes in the limiter). Over the limit: `429` with `Retry-After`.
 - **CORS**: only the site's own `https://` domains (exact list in `.env`), methods `POST, OPTIONS`, headers
   `Content-Type`, no credentials, no cookies. The origin is checked on the server too (not only by the browser).
 - No sessions or cookies; `Cache-Control: no-store`.
@@ -68,10 +77,10 @@ Unknown fields are refused (`422`). The whole request is capped (petition 16 MB,
 - **At most 5 files, each at most 5 MB, 15 MB together.**
 - Types: PDF, JPEG, PNG, WebP only, checked by the file's own bytes (not the name or the browser's
   type); everything else `badType`. PDFs with JavaScript or embedded files refused.
-- Images re-encoded on the server (drops EXIF location and anything hidden); PDFs kept as sent.
-- A virus scan (ClamAV) if the hosting offers it; otherwise the CMS opens files only as downloads.
-- Stored under random names in **private storage outside the web root** (or a private bucket the CMS
-  owner authorises), never public, never served by this API. Only the CMS's authorised staff download them.
+- Streamed through to the CMS from PHP's upload temp files (deleted when the request ends); never kept
+  here. Each file's SHA-256 is in the signed payload, so the CMS can check nothing was changed.
+- On the CMS side: re-encode images (drops EXIF location and anything hidden), a virus scan if the
+  hosting offers one, storage under random names in private storage; only authorised staff download them.
 
 ## 6. Reference numbers
 

@@ -10,7 +10,7 @@ use App\Modules\PublicApi\ContentPresenter;
 use App\Modules\PublicApi\ContentRepository;
 use App\Modules\PublicApi\HomepageResolver;
 use App\Modules\PublicApi\SiteRepository;
-use App\Modules\PublicApi\Support\Safe;
+use App\Modules\PublicApi\Support\Html;
 use App\Modules\PublicApi\Support\Text;
 use App\Modules\PublicApi\VideoRepository;
 use App\Support\Exceptions\ApiException;
@@ -31,22 +31,25 @@ class PublicApiController extends Controller
         private readonly CmsExtrasRepository $extras,
     ) {}
 
-    public function site(): JsonResponse
+    /** GET /public/settings: identity, contact, languages, maintenance, SEO, redirects, social, taxonomy. */
+    public function settings(): JsonResponse
     {
-        $settings = $this->extras->settings();
-
         return response()->json([
-            ...$settings,
+            ...$this->extras->settings(),
             // Not in the CMS: from content/settings.json.
             'staffEmailUrl' => $this->files->read('settings.json')['staffEmailUrl'] ?? null,
             'seo' => $this->extras->seo(),
             'redirects' => $this->extras->redirects(),
-            // The official accounts (C102), from the CMS's "social" menu; citizen channels are on /pages/citizen-affairs.
+            // The official accounts (C102), from the CMS's "social" menu; citizen channels are on /public/citizen-page.
             'social' => $this->site->social(now()),
-            'menus' => $this->site->menus(now()),
             'categories' => $this->site->categories(),
             'tags' => $this->site->tags(),
         ]);
+    }
+
+    public function menus(): JsonResponse
+    {
+        return response()->json(['menus' => $this->site->menus(now())]);
     }
 
     /** Lists are paged so no request can return or load an unbounded amount of data. */
@@ -56,6 +59,19 @@ class PublicApiController extends Controller
     {
         ['type' => $type, 'page' => $page] = $this->listQuery($request, ['type' => ['nullable', 'string', 'in:'.implode(',', array_keys(ContentRepository::SECTIONS))]]);
 
+        return $this->contentList($type, $page);
+    }
+
+    /** GET /public/announcements: the announcements on the site now (inside their publish/expire window). */
+    public function announcements(Request $request): JsonResponse
+    {
+        ['page' => $page] = $this->listQuery($request);
+
+        return $this->contentList('announcement', $page);
+    }
+
+    private function contentList(?string $type, int $page): JsonResponse
+    {
         $ids = array_keys(array_filter($this->content->index(now()), static fn (array $r): bool => $type === null || $r['type'] === $type));
         [$pageIds, $meta] = $this->paginate($ids, $page);
         $records = $this->content->many($pageIds, now());
@@ -76,44 +92,23 @@ class PublicApiController extends Controller
     }
 
     /**
-     * Every public, playable video of the library: those attached to a public item carry the
-     * item's slug, type, date and titles; library-only videos have null there.
+     * GET /public/videos: public, playable library videos that are NOT attached to a public item
+     * (an attached video comes with its item in /public/content). Newest first.
      */
     public function videos(Request $request): JsonResponse
     {
         ['page' => $page] = $this->listQuery($request);
 
-        $library = $this->videos->library();
-        // Newest public item per video.
-        $itemOf = [];
-        foreach ($this->content->index(now()) as $id => $r) {
-            if ($r['videoId'] !== null && isset($library[$r['videoId']]) && ! isset($itemOf[$r['videoId']])) {
-                $itemOf[$r['videoId']] = $id;
+        $attached = [];
+        foreach ($this->content->index(now()) as $r) {
+            if ($r['videoId'] !== null) {
+                $attached[$r['videoId']] = true;
             }
         }
+        $library = array_diff_key($this->videos->library(), $attached);
         [$pageIds, $meta] = $this->paginate(array_keys($library), $page);
-        $items = $this->content->many(array_values(array_intersect_key($itemOf, array_flip($pageIds))), now());
 
-        $out = [];
-        foreach ($pageIds as $mediaId) {
-            $item = isset($itemOf[$mediaId]) ? ($items[$itemOf[$mediaId]] ?? null) : null;
-            $titles = null;
-            if ($item !== null) {
-                $titles = [];
-                foreach (ContentPresenter::texts($item, false) as $lang => $t) {
-                    $titles[$lang] = $t['title'] ?? null;
-                }
-            }
-            $out[] = [
-                ...$library[$mediaId],
-                'contentSlug' => $item['slug'] ?? null,
-                'type' => $item['type'] ?? null,
-                'publishAt' => $item['date'] ?? null,
-                'title' => $titles,
-            ];
-        }
-
-        return response()->json(['videos' => $out, ...$meta]);
+        return response()->json(['videos' => array_map(static fn (string $id): array => $library[$id], $pageIds), ...$meta]);
     }
 
     /**
@@ -183,10 +178,13 @@ class PublicApiController extends Controller
         return response()->json(['files' => $this->extras->programme(now())]);
     }
 
-    /** Fixed pages: the CMS's info pages (v2), then pages kept as content/pages/*.json. */
-    public function pages(): JsonResponse
+    /** Served at their own paths (/public/faq, /public/citizen-page), not under /public/info-pages. */
+    private const OWN_PATH = ['faq', 'citizen-affairs'];
+
+    /** GET /public/info-pages: the keys of the fixed pages (CMS info pages, biography, content/pages/*.json). */
+    public function infoPages(): JsonResponse
     {
-        $keys = $this->extras->infoPageKeys();
+        $keys = array_values(array_diff($this->extras->infoPageKeys(), self::OWN_PATH));
         if ($this->biographyPage() !== null) {
             $keys[] = 'biography';
         }
@@ -199,8 +197,21 @@ class PublicApiController extends Controller
         return response()->json(['pages' => $keys]);
     }
 
-    public function page(string $key): JsonResponse
+    public function faq(): JsonResponse
     {
+        return response()->json($this->extras->infoPage('faq') ?? throw ApiException::notFound('Page'));
+    }
+
+    public function citizenPage(): JsonResponse
+    {
+        return response()->json($this->extras->infoPage('citizen-affairs') ?? throw ApiException::notFound('Page'));
+    }
+
+    public function infoPage(string $key): JsonResponse
+    {
+        if (in_array($key, self::OWN_PATH, true)) {
+            throw ApiException::notFound('Page');
+        }
         $fromCms = $key === 'biography' ? $this->biographyPage() : $this->extras->infoPage($key);
         if ($fromCms !== null) {
             return response()->json($fromCms);
@@ -209,7 +220,7 @@ class PublicApiController extends Controller
         $page = $this->files->read("pages/{$key}.json");
         $body = [];
         foreach (Text::LANGS as $lang) {
-            $body[$lang] = isset($page['body'][$lang]) ? Safe::doc($page['body'][$lang]) : null;
+            $body[$lang] = isset($page['body'][$lang]) ? Html::fromDoc($page['body'][$lang]) : null;
         }
 
         return response()->json([...$page, 'key' => $key, 'source' => 'file', 'body' => $body]);

@@ -46,13 +46,13 @@ it('serves the cover and the album as public URLs with their real size, never pr
     cmsContent('c_1', $this->now, ['art' => 'm_cover', 'photos_json' => json_encode(['m_a1', 'm_priv', 'm_vid', 'm_missing', 'javascript:x', 42])]);
     cmsTranslation('c_1', 'ar', $this->now, ['seo_slug' => 'album']);
 
-    $item = $this->getJson('/api/v1/content/album')->assertOk()->json();
+    $item = $this->getJson('/api/v1/public/content/album')->assertOk()->json();
 
     expect($item['cover'])->toBe(['src' => 'https://media.example.test/public/2026/m_cover.jpg', 'width' => 1600, 'height' => 900])
         ->and($item['art'])->toBeNull()
         ->and($item['photos'])->toBe([['src' => 'https://media.example.test/public/2026/m_a1.jpg', 'width' => 800, 'height' => 600]])
         ->and(json_encode($item))->not->toContain('secret')->not->toContain('private/');
-    expect($this->getJson('/api/v1/content')->json('items.0.photos'))->toHaveCount(1);
+    expect($this->getJson('/api/v1/public/content')->json('items.0.photos'))->toHaveCount(1);
 });
 
 it('returns no media URLs without the public media address, or with an unsafe one', function (?string $base) {
@@ -62,7 +62,7 @@ it('returns no media URLs without the public media address, or with an unsafe on
     cmsContent('c_1', $this->now, ['art' => 'm_cover', 'photos_json' => json_encode(['m_cover'])]);
     cmsTranslation('c_1', 'ar', $this->now, ['seo_slug' => 'x']);
 
-    expect($this->getJson('/api/v1/content/x')->json())->toMatchArray(['cover' => null, 'photos' => []]);
+    expect($this->getJson('/api/v1/public/content/x')->json())->toMatchArray(['cover' => null, 'photos' => []]);
 })->with([
     'unset' => null,
     'http' => 'http://media.example.test',
@@ -76,7 +76,7 @@ it('refuses storage keys that could point elsewhere', function (string $key) {
     cmsContent('c_1', $this->now, ['art' => 'm_odd']);
     cmsTranslation('c_1', 'ar', $this->now, ['seo_slug' => 'x']);
 
-    expect($this->getJson('/api/v1/content/x')->json('cover'))->toBeNull();
+    expect($this->getJson('/api/v1/public/content/x')->json('cover'))->toBeNull();
 })->with([
     'parent dir' => 'public/../private/a.jpg',
     'double slash' => 'public//evil.example/a.jpg',
@@ -97,7 +97,7 @@ it('reads each page of results with one media query, not one per item', function
         $queries += str_contains($q->sql, 'from "'.CmsTables::MEDIA_VIEW.'"') ? 1 : 0;
     });
 
-    expect($this->getJson('/api/v1/content')->json('items'))->toHaveCount(20)
+    expect($this->getJson('/api/v1/public/content')->json('items'))->toHaveCount(20)
         ->and($queries)->toBe(1);
 });
 
@@ -111,8 +111,8 @@ it('serves the share image and media-kit files from the library', function () {
     cms()->table('info_documents')->insert(['doc_key' => 'mediaKit', 'draft_json' => '{}', 'published_at' => ts($this->now),
         'live_json' => json_encode(['blocks' => [['id' => 'logo', 'title' => ['ar' => 'الشعار'], 'text' => [], 'mediaIds' => ['m_logo', 'm_priv']]]])]);
 
-    expect($this->getJson('/api/v1/site')->json('seo.shareImage'))->toBe(['src' => 'https://media.example.test/public/2026/m_share.jpg', 'width' => 1200, 'height' => 630])
-        ->and($this->getJson('/api/v1/pages/media-kit')->json('blocks.0.files'))
+    expect($this->getJson('/api/v1/public/settings')->json('seo.shareImage'))->toBe(['src' => 'https://media.example.test/public/2026/m_share.jpg', 'width' => 1200, 'height' => 630])
+        ->and($this->getJson('/api/v1/public/info-pages/media-kit')->json('blocks.0.files'))
         ->toBe([['name' => 'logo pack.zip', 'kind' => 'document', 'size' => '3 MB', 'url' => 'https://media.example.test/public/kit/logo-pack.zip']]);
 });
 
@@ -130,7 +130,7 @@ it('serves the video length, and the CMS platform only chooses which link check 
     $video('m_bad', 'rumble', 'https://www.facebook.com/officepage/videos/9', null, '<b>5</b>');
     $video('m_yt', 'facebook', 'https://www.youtube.com/watch?v=abc', null, '1:00');
 
-    $videos = collect($this->getJson('/api/v1/videos')->json('videos'))->keyBy('id');
+    $videos = collect($this->getJson('/api/v1/public/videos')->json('videos'))->keyBy('id');
 
     expect($videos->keys()->sort()->values()->all())->toBe(['m_f', 'm_r'])
         ->and($videos['m_r']['length'])->toBe('12:05')

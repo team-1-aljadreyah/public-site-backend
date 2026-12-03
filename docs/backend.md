@@ -1,10 +1,11 @@
 # Public site API contract
 
 Between the public website (`project-minsiter-`, a static Next.js export on Cloudflare Pages) and this
-backend (`public-site-backend`), which reads the CMS. It implements the public-site spec of 2026-12-02
-(sections 1, 2 and 4; the forms of section 3 are designed in [forms-design.md](forms-design.md)) and
-follows the shapes of the CMS contract (`project-minsiter--cms` `docs/backend.md`), filtered to what is
-public. **Version 2, 2026-12-02.** Copy it to the site repo's `docs/backend.md` and keep both in sync.
+backend (`public-site-backend`), which reads the CMS. It implements the public site's requirements of
+2026-12-03 (read endpoints, forms, rebuild on publish, rules) and follows the shapes of the CMS contract
+(`project-minsiter--cms` `docs/backend.md`), filtered to what is public. **Version 3, 2026-12-03**:
+every endpoint is under `/api/v1/public/`, bodies are HTML, the forms exist.
+Machine-readable: [openapi.yaml](openapi.yaml). Copy both to the site repo and keep them in sync.
 
 The backend reads both CMS database schemas: the original ("v1") and the 2026-12-01 upgrade ("v2").
 Where this contract says "v2", the data only exists on a v2 CMS; on v1 the field is empty/`null`/`[]`.
@@ -15,15 +16,17 @@ yet; the field is there, empty, and fills in once the CMS stores it.
 
 - **Read at build time.** The Cloudflare Pages build calls the read endpoints (§3) and writes the pages.
   No visitor's browser ever calls a read endpoint.
-- **Only the forms** (contact, petitions, newsletter) will be called from the browser: see
-  [forms-design.md](forms-design.md). Not built yet.
+- **Only the forms** (contact, petitions, newsletter) are called from the browser (§5). They forward
+  each submission to the CMS, which keeps it; this API stores nothing. Until the CMS's intake is
+  connected they answer `503 NOT_AVAILABLE` ("Not available yet."); the site should then show the
+  form as unavailable.
 - **Published only.** Nothing is returned that is a draft, in review, scheduled before its time,
   expired, withdrawn, an unapproved translation, an unapproved person, a draft menu, homepage,
   committee, programme file or page, private media, an internal note, a review comment or a staff name.
 - **Rebuilds.** The backend calls the Cloudflare Pages deploy hook when anything public changes, also
   for time-based changes (an item reaching its publish or expiry time, a homepage block's dates).
   Bursts of changes become one build after about a minute, at most one every 10 minutes while editing
-  continues. The CMS also calls the same hook on most publishes (§7).
+  continues. The CMS also calls the same hook on most publishes (§8).
 
 ### 1.1 Build settings (Cloudflare Pages → Settings → Variables and secrets)
 
@@ -31,7 +34,17 @@ yet; the field is there, empty, and fills in once the CMS stores it.
 |---|---|---|
 | `NEXT_PUBLIC_USE_MOCK` | variable | `true` = sample data (default), `false` = real content from this API |
 | `NEXT_PUBLIC_API_URL` | variable | `https://<api-host>/api/v1`. Public: the forms need it in the browser. |
-| `PUBLIC_API_BUILD_TOKEN` | **secret** | the same value as the backend's `PUBLIC_API_BUILD_TOKEN` |
+| `PUBLIC_API_BUILD_TOKEN` | **secret** (encrypt) | the same value as the backend's `PUBLIC_API_BUILD_TOKEN` |
+| `NEXT_PUBLIC_TURNSTILE_SITE_KEY` | variable | the Turnstile **site** key (public). The secret key is only on this backend. |
+
+How the build calls a read endpoint (build-time code only):
+
+```ts
+const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/public/content?page=1`, {
+  headers: { "X-Build-Token": process.env.PUBLIC_API_BUILD_TOKEN! },   // never NEXT_PUBLIC_
+});
+if (!res.ok) throw new Error(`API ${res.status}`);                      // fail the build, never partial
+```
 
 - `NEXT_PUBLIC_API_URL` and the token are used only when `NEXT_PUBLIC_USE_MOCK=false`. With `true` (or
   missing) the build uses sample data and calls nothing.
@@ -57,8 +70,10 @@ filter can't be exploited by outsiders, and the server can keep a strict limit f
 
 ### 1.2 CORS
 
-None on the read endpoints: no browser calls them, so browsers on any site refuse to read their answers.
-The forms (when built) allow CORS from the site's own domains only.
+- **Read endpoints: none.** No browser calls them, so browsers on any site refuse to read their answers.
+- **Forms only:** `https://mp.ama8.uk` (and the final domain when DevOps adds it to
+  `FORMS_ALLOWED_ORIGINS`), method `POST`, header `Content-Type`, **no cookies or credentials**
+  (`credentials: "omit"`). The server also checks the `Origin` header itself (`403` otherwise).
 
 ## 2. Conventions
 
@@ -68,12 +83,12 @@ The forms (when built) allow CORS from the site's own domains only.
 | Format | JSON, UTF-8 (Arabic is not `\u`-escaped) |
 | Dates with time | ISO 8601 with the timezone, always UTC: `2026-11-23T09:00:00Z` |
 | Dates without time | `YYYY-MM-DD` (office calendar, Asia/Baghdad) |
-| Rich text | Tiptap JSON (`Doc`, below), re-sanitised by this API. Never HTML. |
+| Rich text | `body`: **clean HTML** rendered by this API from the CMS's Tiptap JSON, strict allowlist (§2.1). |
 | Plain strings | Every other string (titles, summaries, labels, captions, names…) is **plain text**: render it as text, never as HTML. It may contain `<`, `>` or `&`. |
 | Links (`href`) | Site paths **without** the `/{lang}` prefix (`/news/some-slug`, `/` for home), or `https://…` (§2.2) |
-| Auth | `X-Build-Token` on every endpoint except `/health` (§1.1) |
+| Auth | `X-Build-Token` on every read endpoint (all `GET /public/…`); not on `/health` or the forms (§1.1, §5) |
 | Rate limit | With the build token: none. Without: 30 requests/minute per IP in total, then `429` with `Retry-After`. |
-| Lists | `/content` and `/videos` are paged: at most 200 per call, `{ …, page, perPage, total, pages }`; ask `?page=2`… until `page === pages`. Unknown query parameters, arrays and non-numbers are `422`. |
+| Lists | `/public/content`, `/public/announcements` and `/public/videos` are paged: at most 200 per call, `{ …, page, perPage, total, pages }`; ask `?page=2`… until `page === pages`. Unknown query parameters, arrays and non-numbers are `422`. |
 
 **`L` (localized text):** always all four keys.
 
@@ -88,36 +103,38 @@ approved translation is being re-edited (CMS v2), the API keeps returning its la
 never the draft.
 
 **Errors**: the CMS's shape: `{ "message": "...", "code": "...", "errors"?: { "<field>": "<problem>" } }`.
-`400 BAD_REQUEST`, `401 UNAUTHENTICATED`, `404 NOT_FOUND`, `405 METHOD_NOT_ALLOWED` (`Allow: GET, HEAD`),
-`422 VALIDATION`, `429 RATE_LIMITED` (`Retry-After`), `500 SERVER_ERROR`. Messages are fixed; never
-traces, file paths, SQL or versions.
+`400 BAD_REQUEST`, `401 UNAUTHENTICATED`, `403 FORBIDDEN`, `404 NOT_FOUND`, `405 METHOD_NOT_ALLOWED`
+(`Allow: GET, HEAD`), `413 TOO_LARGE`, `422 VALIDATION`, `429 RATE_LIMITED` (`Retry-After`),
+`502 INTAKE_FAILED`, `503 NOT_AVAILABLE` / `UNAVAILABLE` (`Retry-After`), `500 SERVER_ERROR`.
+Messages are fixed; never traces, file paths, SQL or versions.
 
-### 2.1 The body (`Doc`)
+### 2.1 The body (HTML)
 
-The CMS stores each language's body as **Tiptap JSON** (`body_json`), never HTML, and cleans it on every
-save. This API cleans it again on every answer, more strictly, and the site must build page elements
-from it (never insert HTML).
+The CMS stores each language's body as Tiptap JSON (`body_json`). This API cleans it (allowlist of
+nodes, marks and attributes; nesting capped at 24 levels; at most 20 000 nodes) and **writes the HTML
+itself**: every text and attribute value is escaped, nothing from the CMS is copied through as markup.
+`texts[lang].body` is that HTML string (only on `GET /public/content/{slug}` and file pages).
 
-- **Nodes**: `doc`, `paragraph`, `heading` (`attrs.level` 2 or 3), `bulletList`, `orderedList`,
-  `listItem`, `blockquote`, `horizontalRule`, `hardBreak`, `table`, `tableRow`, `tableHeader`,
-  `tableCell`, `image` (`attrs.src`, `attrs.alt`), `text`.
-- **Marks** on `text`: `bold`, `italic`, `underline`, `link` (`attrs.href`).
-- `paragraph` and `heading` may have `attrs.textAlign`: `left | center | right | justify`.
-- Anything else is dropped: unknown nodes (with their content), marks and attributes; nesting is capped
-  at 24 levels. Link and image addresses follow §2.2 (a bad link keeps its text without the link; a bad
-  image is dropped).
+| Allowed | |
+|---|---|
+| Tags | `p` `h2` `h3` `ul` `ol` `li` `blockquote` `hr` `br` `table` `tbody` `tr` `th` `td` `strong` `em` `u` `a` `img` |
+| `a` | `href` (https:// or a site path, §2.2) and `rel="noopener noreferrer nofollow"` on external links |
+| `img` | `src` (https:// only), `alt`, `loading="lazy"`, `decoding="async"` |
+| `p`, `h2`, `h3` | `class="align-left \| align-center \| align-right \| align-justify"` (the editor's alignment) |
+| Everything else | dropped: `script`, `style`, `iframe`, `object`, `embed`, `svg`, `form`, event handlers (`on…`), `style`/`id`/`class` from the CMS, `javascript:`, `data:`, `vbscript:`, `http:`, `mailto:`, `//host`, `/\host`, YouTube. A bad link keeps its text without the link; a bad picture is dropped; `h1` becomes `h2`. |
 
-```ts
-type Doc = { type: "doc"; content: Node[] };
-type Node = { type: string; attrs?: Record<string, unknown>; content?: Node[]; text?: string; marks?: { type: string; attrs?: Record<string, unknown> }[] };
-```
+The site can insert this HTML as it is (e.g. `dangerouslySetInnerHTML`): it is built from the allowlist
+above, and `tests/Feature/HtmlBodyTest.php` feeds it hostile input and parses every result. A
+Content-Security-Policy (§8) is still recommended as a second layer. Style the `align-*` classes.
 
 ### 2.2 Addresses (enforced by the API)
 
 | Field | Allowed | Otherwise |
 |---|---|---|
-| Rich-text link `href` | `https://host/…`, `mailto:a@b`, or a site path `/…` (not `//…` or `/\…`) | the link is dropped, the text stays |
-| Rich-text image `src`, picture `src` | `https://host/…` or a site path (same rule) | dropped / `null` |
+| Body link `href` | `https://host/…` or a site path `/…` (not `//…` or `/\…`) | the link is dropped, the text stays |
+| Body image `src` | `https://host/…` | dropped |
+| Picture `src` (cover, photos, portraits…) | `https://host/…`: the public media bucket or an https address, **never** the CMS's logged-in `/media/{id}/download` | `null` |
+| File `url` | `https://host/…` in the public media bucket | `null` |
 | Menu and homepage link `href` | a known section (`/`, `/news`, …), `/news/{slug}` of public content, or `https://host/…` | the item is dropped |
 | Social links, people `website`, album and download URLs | `https://host/…` | dropped / `null` |
 | Redirects `from` / `to` | `from` a site path; `to` a site path or `https://host/…`; status 301 or 302 | that redirect is dropped |
@@ -150,24 +167,30 @@ there is one, else the `art` drawing, else a neutral placeholder.
 
 ## 3. Endpoints
 
+All under `https://<api-host>/api/v1`. Read endpoints need `X-Build-Token`.
+
 | Endpoint | Returns |
 |---|---|
-| `GET /site` | identity, contact, languages, maintenance, SEO, redirects, social links, menus, categories, tags |
-| `GET /homepage` | the homepage blocks, in the CMS's order, resolved per language |
-| `GET /content[?type=&page=]` | public content items (no bodies), newest first, paged |
-| `GET /content/{slug}` | one item with its bodies |
-| `GET /videos[?page=]` | every playable library video (attached to an item or not), paged |
-| `GET /people` | approved officials |
-| `GET /committees` | live committees |
-| `GET /programme` | live programme files, in the CMS's order (v2) |
-| `GET /pages`, `GET /pages/{key}` | the fixed pages |
-| `GET /albums`, `GET /downloads` | photo albums and the downloads center (files in this repo, not in the CMS) |
-| `GET /health` | `{ "ok": true }`, or `503 { "ok": false }`. The only endpoint without the token. |
+| `GET /public/content[?type=&page=]` | every published item (news, activities, visits, statements, speeches, decisions, announcements, pages), no bodies, newest first, paged |
+| `GET /public/content/{slug}` | one item with its HTML bodies |
+| `GET /public/announcements[?page=]` | the announcements on the site now (inside their window), with `fields.level` and `fields.until` |
+| `GET /public/videos[?page=]` | library videos **not** attached to an item (an attached video comes with its item), paged |
+| `GET /public/homepage` | the homepage blocks, in the CMS's order, resolved per language |
+| `GET /public/menus` | the live menus: `main`, `footer`, `social` |
+| `GET /public/settings` | identity, contact, languages, maintenance, SEO defaults, redirects, social links (C102), categories, tags |
+| `GET /public/committees` | live committees |
+| `GET /public/programme` | live programme files, in the CMS's order |
+| `GET /public/faq` | the published FAQ |
+| `GET /public/citizen-page` | the published citizen affairs page |
+| `GET /public/info-pages`, `GET /public/info-pages/{page}` | the other fixed pages: `media-kit`, `accessibility`, `biography`, and pages kept in this repo (`about`, `privacy`…) |
+| `GET /public/people` | approved officials named in items (`people[].personId`) and on the biography page |
+| `GET /public/albums`, `GET /public/downloads` | photo albums and the downloads center (files in this repo, not in the CMS) |
+| `GET /health` | `{ "ok": true }`, or `503 { "ok": false }`. No token. |
+| `POST /public/contact-messages`, `/public/petitions`, `/public/newsletter/subscribe`, `/confirm`, `/unsubscribe` | the forms (§5). No token; CORS. |
 
-Announcements are content items of type `announcement` (`/content?type=announcement`): active ones
-only, with `fields.level` and `fields.until`. The FAQ is `/pages/faq`. Search needs no endpoint.
+Search needs no endpoint (built from `/public/content`).
 
-### 3.1 `GET /content` → `{ items: ContentItem[], page, perPage, total, pages }`
+### 3.1 `GET /public/content` → `{ items: ContentItem[], page, perPage, total, pages }`
 
 ```ts
 type CmsType = "news" | "activity" | "visit" | "statement" | "speech" | "decision" | "announcement" | "page";
@@ -180,20 +203,20 @@ type ContentItem = {
   section: Section;                // the site's URL segment / list page for that type
   publishAt: string;               // publication time (ISO UTC); lists are newest first
   updated: string;
-  categoryId: string;              // → /site categories
-  tags: string[];                  // → /site tags
+  categoryId: string;              // → /public/settings categories
+  tags: string[];                  // → /public/settings tags
   noindex: boolean;                // v2: keep out of search engines and the sitemap; still shown
   art: string | null;              // placeholder drawing (§2.3)
   cover: Image | null;             // the cover image (§2.3)
   photos: Image[];                 // the album after the cover, in order (CMS C100): public pictures only, at most 30
   texts: Record<Lang, Texts | null>;   // ar always; others null when not public
   fields: Fields;                  // per type, below
-  files: { name: string; kind: string | null; size: string | null; url: null }[];   // url: not in the CMS yet
+  files: { name: string; kind: string | null; size: string | null; url: string | null }[];   // url: public https, null while the CMS stores no link
   video: Video | null;             // §3.3
-  people: { personId: string; role: "participant" | "speaker" | "mentioned" }[];   // → /people, approved only
+  people: { personId: string; role: "participant" | "speaker" | "mentioned" }[];   // → /public/people, approved only
 };
-type Texts = { title: string; summary: string; seo: { slug: string | null; title: string; description: string }; body?: Doc };
-// body only on GET /content/{slug}. seo.title/description "" = use the title/summary.
+type Texts = { title: string; summary: string; seo: { slug: string | null; title: string; description: string }; body?: string };
+// body (clean HTML, §2.1) only on GET /public/content/{slug}. seo.title/description "" = use the title/summary.
 
 type Fields =
   | { place: L | null; party: L | null }                                                         // visit
@@ -203,13 +226,14 @@ type Fields =
 ```
 
 `?type=` takes a `CmsType`; `?page=` a page number. Anything else: `422`. A decision's attached file is
-`files[0]` (name, size; `url` is `null` until the CMS links files to its media library).
+`files[0]` (name, size, and `url`: the public file once the CMS stores its media id in `files_json`;
+`null` until then. Never the CMS's logged-in download path).
 
-### 3.2 `GET /content/{slug}` → `ContentItem` with `texts[lang].body`
+### 3.2 `GET /public/content/{slug}` → `ContentItem` with `texts[lang].body`
 
 Unknown slug, or an item that isn't public: `404`. Related items are computed by the site from the list.
 
-### 3.3 Videos: `Video`, and `GET /videos` → `{ videos: (Video & VideoOf)[], page, perPage, total, pages }`
+### 3.3 Videos: `Video`, and `GET /public/videos` → `{ videos: Video[], page, perPage, total, pages }`
 
 ```ts
 type Cue = { from: number; to: number; text: string };   // seconds; text is plain text
@@ -224,7 +248,6 @@ type Video = {
   captions: Record<Lang, Cue[] | null>;       // one track per language, from the CMS's WebVTT
   transcript: L;
 };
-type VideoOf = { contentSlug: string | null; type: CmsType | null; publishAt: string | null; title: L | null };   // null: a library video not attached to an item
 ```
 
 - **Rumble**: only when the CMS has verified the embed address. Build the player only from `rumbleId`.
@@ -234,12 +257,12 @@ type VideoOf = { contentSlug: string | null; type: CmsType | null; publishAt: st
   returned only if the backend allows them (`SITE_FACEBOOK_REELS`, off by default), because neither
   address says which page it belongs to. Everything else (other pages, `fb.watch`, `m.`/`web.` hosts,
   `/share/v|r/…` links, other query strings) is refused: `fb.watch` and share links are redirects to
-  content we can't check. The CMS accepts all of these (§6), so a video it shows may be missing here.
+  content we can't check. The CMS accepts all of these (§7), so a video it shows may be missing here.
   The site builds Facebook's player itself, after a click, from `url`.
 - The CMS's `platform` only picks which rule applies; the address itself is always checked.
 - YouTube is never returned.
 
-### 3.4 `GET /site`
+### 3.4 `GET /public/settings` and `GET /public/menus`
 
 ```ts
 type Target =
@@ -251,7 +274,7 @@ type Target =
 type MenuItem = { id: string; label: L; platform?: Platform; children?: MenuItem[] } & Target;
 type Platform = "facebook" | "x" | "instagram" | "tiktok" | "threads" | "telegram";
 
-type Site = {
+type Settings = {   // GET /public/settings
   identity: { siteName: L; officeName: L; footer: L; copyright: L };          // v2
   contact: { email: string | null; phone: string | null; address: L };       // v2; formats checked
   languages: { order: Lang[]; enabled: Lang[] };                              // v2; "ar" always enabled
@@ -260,10 +283,10 @@ type Site = {
   seo: { titleTemplate: L; defaultDescription: L; shareImage: Image | null; sitemapExcluded: string[] };   // v2; template placeholders {title} and {site}
   redirects: { from: string; to: string; status: 301 | 302 }[];             // v2 → public/_redirects
   social: { platform: Platform; handle: L; url: string }[];                  // the official accounts (CMS C102), from the live social menu
-  menus: { main: MenuItem[]; footer: MenuItem[]; social: MenuItem[] };       // live versions; [] until published
   categories: { id: string; parentId: string | null; order: number; active: boolean; name: L; slug: L }[];
   tags: { id: string; name: L; slug: L }[];
 };
+type Menus = { menus: { main: MenuItem[]; footer: MenuItem[]; social: MenuItem[] } };   // GET /public/menus; live versions; [] until published
 ```
 
 - An **empty label hides a menu item in that language** (`label[lang]` `null`, or `""` for Arabic);
@@ -272,7 +295,7 @@ type Site = {
   `threads` (C102) appear as soon as it stores them.
 - `shareImage`: a media library picture (§2.3), or `null`.
 
-### 3.5 `GET /homepage` → `{ blocks: Block[] }`
+### 3.5 `GET /public/homepage` → `{ blocks: Block[] }`
 
 The live homepage in the CMS's order (CMS C97: `hero, quickCards, ticker, announcements, latestNews,
 documents, citizenBand, newsletter`). A disabled block or one outside its dates is left out.
@@ -290,10 +313,9 @@ type Block =
   sub-categories), at most the block's count; content slugs.
 - A block shows in a language only with a title in it (`title[lang]` not `null`; Arabic not `""`).
 - The hero's slide 1 is `title` + `welcome`; slides 2–3 are the two newest news, chosen by the site
-  (`slides` is v1 only and `[]` on v2). The newsletter block can be returned, but the site has no
-  newsletter form until section 3 is built.
+  (`slides` is v1 only and `[]` on v2). The newsletter block posts to `/public/newsletter/subscribe` (§5).
 
-### 3.6 `GET /people` → `{ people: Person[] }`
+### 3.6 `GET /public/people` → `{ people: Person[] }`
 
 ```ts
 type Person = {
@@ -307,14 +329,14 @@ type Person = {
 
 Only the version the editor-in-chief approved. Email is never returned.
 
-### 3.7 `GET /committees` → `{ committees: Committee[] }`
+### 3.7 `GET /public/committees` → `{ committees: Committee[] }`
 
 ```ts
 type Committee = { id: string; slug: string; status: "active" | "done"; formed: string; art: string | null; image: Image | null;
   name: L; task: L; duties: L[]; members: L[] /* job titles only */; news: string[] /* public content slugs */ };
 ```
 
-### 3.8 `GET /programme` → `{ files: ProgrammeFile[] }` (v2)
+### 3.8 `GET /public/programme` → `{ files: ProgrammeFile[] }`
 
 ```ts
 type ProgrammeFile = { id: string; slug: string | null;
@@ -323,7 +345,7 @@ type ProgrammeFile = { id: string; slug: string | null;
   committee: string | null /* a live committee's slug */; news: string[] };
 ```
 
-### 3.9 Fixed pages: `GET /pages` → `{ pages: string[] }`, `GET /pages/{key}`
+### 3.9 Fixed pages: `/public/faq`, `/public/citizen-page`, `GET /public/info-pages` → `{ pages: string[] }`, `GET /public/info-pages/{page}`
 
 | Key | From | Shape |
 |---|---|---|
@@ -332,11 +354,12 @@ type ProgrammeFile = { id: string; slug: string | null;
 | `media-kit` | CMS (v2) | `{ intro: L; usage: L; blocks: { id; title: L; text: L; files: { name; kind; size: string \| null; url }[] }[]; contact: { email; phone; note: L } }`: public files only (at most 6 per block); unresolvable ones left out |
 | `accessibility` | CMS (v2) | `{ commitment: L; supports: L[]; limitations: L[]; reviewed: string \| null }` |
 | `biography` | CMS (the approved person set in this repo's `settings.json`) | `{ name: L; title: L \| null; portrait: Image \| null; website; bio: L; entries: { title: L; body: L; start; end; startYear: number; endYear: number \| null }[] }`: newest first |
-| any other (`about`, `privacy`, `structure`, `gov-links`…) | a file in this repo | `{ title: L; body: Record<Lang, Doc \| null>; items?: … }` |
+| any other (`about`, `privacy`, `structure`, `gov-links`…) | a file in this repo | `{ title: L; body: Record<Lang, string \| null> /* HTML, §2.1 */; items?: … }` |
 
-Every page also has `key` and `source: "cms" | "file"`. Unpublished or unknown: `404`.
+`faq` and `citizen-affairs` are served at `/public/faq` and `/public/citizen-page` only (not under
+`/public/info-pages`). Every page also has `key` and `source: "cms" | "file"`. Unpublished or unknown: `404`.
 
-### 3.10 `GET /albums`, `GET /downloads` (files in this repo)
+### 3.10 `GET /public/albums`, `GET /public/downloads` (files in this repo)
 
 ```ts
 type Albums = { albums: { slug: string; title: L; date: string; photos: { src: string; width: number; height: number; alt: L; caption: L | null; credit: L | null }[] }[] };
@@ -360,13 +383,59 @@ language's own SEO slug is still in `texts[lang].seo.slug`. Note: the CMS's auto
 assume per-language slugs (`/<lang>/news/<slug in that language>`); the site and the CMS owner should
 agree which scheme the URLs use (§7).
 
-## 5. Out of scope here
+## 5. Forms (browser → this API → the CMS)
 
-- **Forms**: designed in [forms-design.md](forms-design.md), waiting for the CMS owner (where to store).
-- **Search**: built into the site from `/content` at build time.
+Called from the visitor's browser with `fetch` (`credentials: "omit"`). No build token. Each submission
+is checked here (fields, Turnstile, limits) and forwarded to the CMS's internal intake, which stores it,
+encrypts the phone, keeps the files privately and sends the e-mails. **Nothing is stored by this API.**
+Details: [forms-design.md](forms-design.md); the CMS side: [intake-contract.md](intake-contract.md).
+
+| Call | Body | Success |
+|---|---|---|
+| `POST /public/contact-messages` | JSON: `name`, `email`, `phone?`, `subject`, `message`, `agree: true`, `turnstile` | `201 { reference: "C-2026-000124", received }` |
+| `POST /public/petitions` | multipart: `name`, `phone`, `governorate`, `kind`, `subject`, `text`, `agree`, `files[]` (0–5), `turnstile` | `201 { reference: "P-2026-000124", received }` |
+| `POST /public/newsletter/subscribe` | JSON: `email`, `lang?`, `turnstile` | `202 { status: "pending" }`: always, whatever the address's state; the CMS e-mails a confirmation link |
+| `POST /public/newsletter/confirm` | JSON: `token` (from the CMS e-mail's link) | `200 { status: "confirmed" }` |
+| `POST /public/newsletter/unsubscribe` | JSON: `token` | `200 { status: "unsubscribed" }` |
+
+**Values are keys, not labels** (the site shows its own labels):
+
+| Field | Keys |
+|---|---|
+| `governorate` | `baghdad basra nineveh erbil najaf karbala babil anbar diyala kirkuk salahaddin wasit dhiqar maysan muthanna qadisiyah duhok sulaymaniyah halabja` |
+| `kind` (petition) | `request` (طلب), `appeal` (مناشدة), `complaint` (شكوى), `suggestion` (مقترح) |
+| `subject` (contact) | `general` (استفسار عام), `media` (طلب تغطية إعلامية), `suggestion` (مقترح), `complaint` (شكوى) |
+| `lang` | `ar en ku syr` |
+
+**Rules** (422 `errors`: field → code):
+
+| Field | Rule | Codes |
+|---|---|---|
+| `name` | 2–100 letters, spaces, `.-'` | `required`, `tooShort`, `tooLong`, `invalid` |
+| `email` | ASCII address, ≤ 191 | `required`, `badEmail` |
+| `phone` | Iraqi mobile `07XXXXXXXXX` (`+964`, `00964`, spaces, dashes, Arabic digits accepted); optional on contact | `required`, `badPhone` |
+| `subject` (petition) | 5–200 characters | `required`, `tooShort`, `tooLong` |
+| `text` (petition) | 30–3000 characters | `required`, `tooShort`, `tooLong` |
+| `message` (contact) | 20–3000 characters | `required`, `tooShort`, `tooLong` |
+| `governorate`, `kind`, `subject` (contact), `lang` | one of the keys above | `required`, `invalid` |
+| `agree` | `true` (multipart `"true"`, `"1"` or `"on"`) | `required` |
+| `files[]` | **at most 5 files, each ≤ 5 MB, ≤ 15 MB together; PDF, JPEG, PNG or WebP** (checked by content, not name); PDFs with scripts, launch actions or embedded files refused | `tooMany`, `tooBig`, `badType` |
+| `turnstile` | the Turnstile token; widget `action` must be `contact`, `petition` or `newsletter` | `required`, `captcha` |
+| any other field | refused | `unknown` |
+
+Other answers: `403` (not from the site's origin), `413` (petition request over 16 MB, others 32 KB),
+`429` with `Retry-After` (limits per IP: petitions 3/hour and 6/day, contact 5/hour, newsletter 5/hour,
+confirm/unsubscribe 10/hour; per phone 2 petitions/day; per e-mail 3 messages/day, one sign-up per 10
+minutes), `502 INTAKE_FAILED` (the CMS didn't take it; nothing kept, the visitor can retry),
+`503 NOT_AVAILABLE` (not connected yet) or `503 UNAVAILABLE` (Turnstile unreachable). Name the multipart
+file field `files[]` (repeated); a field named `files` keeps only the last file.
+
+## 6. Not here
+
+- **Search**: built into the site from `/public/content` at build time.
 - **Statistics**: Cloudflare Web Analytics.
 
-## 6. Open points and decisions
+## 7. Open points and decisions
 
 1. **Media library pictures**: the `public_site_media` view and `SITE_MEDIA_BASE_URL` are not on the live
    server yet (README, DevOps checklist). Until then media ids → `null`.
@@ -378,29 +447,40 @@ agree which scheme the URLs use (§7).
 3. **Live columns not in the `cms-backend` repo yet**: `content_items.photos_json` (C100),
    `media_videos.length`/`platform` (C101) and `media_assets.w`/`h` exist on the live database but not
    in the repo's migrations; their types are taken from the CMS owner's note. TikTok/Threads (C102), a
-   decision's `kind` and URLs in `files_json` are still not stored.
-4. **Slugs**: one slug per item (here) vs per-language slugs (CMS C79 redirects).
-5. Pages kept as files here: the exact fields of `about`, `structure`, `gov-links`, `privacy`.
-6. Category pages: links to a category have `href: null` until the site has category pages.
+   decision's `kind` and a media id per entry in `files_json` (for the file's public URL) are still not stored.
+4. **Forms**: waiting for the CMS's intake endpoint ([intake-contract.md](intake-contract.md) is our
+   draft; the CMS owner may define it), the shared HMAC key, the Turnstile keys and the IP allowlist.
+5. **Database engine**: built and tested on MySQL 8.0; the CMS owner reported MariaDB 10.11 on the live
+   server. Confirm with `SELECT VERSION();` (README).
+6. **Slugs**: one slug per item (here) vs per-language slugs (CMS C79 redirects).
+7. Pages kept as files here: the exact fields of `about`, `structure`, `gov-links`, `privacy`.
+8. Category pages: links to a category have `href: null` until the site has category pages.
 
-## 7. Answers for the CMS owner
+## 8. Answers for the CMS owner and the frontend
 
-- **Body**: Tiptap JSON, never HTML; nodes and marks as in §2.1. The CMS's own cleaner keeps
+- **Base URL**: `https://<api-host>/api/v1/public/…` (`<api-host>` set by DevOps). **Swagger**:
+  [openapi.yaml](openapi.yaml) (OpenAPI 3.1; open it in Swagger UI or editor.swagger.io).
+- **Petition file limits**: at most 5 files, each ≤ 5 MB, ≤ 15 MB together; PDF, JPEG, PNG, WebP (§5).
+- **Rebuild on publish**: confirmed. This backend's watcher checks every minute for any public change
+  (publish, unpublish, edits to published items, translations, menus, homepage, pages, committees,
+  programme, SEO, redirects, settings, media, and items reaching their publish or expiry time) and calls
+  the Cloudflare Pages deploy hook: one build after a minute of quiet, at most one every 10 minutes.
+  The hook URL is a secret on this server only.
+- **Body**: the CMS stores Tiptap JSON; this API sends clean HTML (§2.1). The CMS's own cleaner keeps
   `http://` links and lets `//host` and `/\host` addresses through; this API drops them.
 - **Deploy hook**: the CMS already calls it on publish, withdraw, scheduled publish, expiry, translation
   approval, and when menus, homepage, committees, programme, info pages, SEO, redirects and settings are
   published. It does **not** call it when an editor changes an already published item, and its 15-second
   coalescing drops a trigger that comes within 15 s of another. This backend's rebuild watcher covers both
   (one build after a minute of quiet, at most every 10 minutes).
-- **Base URL and Swagger**: `https://<api-host>/api/v1`; OpenAPI file `docs/openapi.yaml`.
-- **File limits** for petitions: [forms-design.md](forms-design.md).
 - **Requests**: run `site:grants-sql` (grants, or views on shared cPanel) on the live database, which
   creates `public_site_settings` and `public_site_media`; send `AWS_URL`; push the migrations for
-  `photos_json`, `length`, `platform`, `w`/`h`; `kind` for decisions; URLs in `files_json`; C102.
+  `photos_json`, `length`, `platform`, `w`/`h`; `kind` for decisions; a `mediaId` per entry in
+  `files_json`; C102; the intake endpoint (§5, [intake-contract.md](intake-contract.md)).
 - **Two deploy hooks**: if both the CMS and this backend call the Cloudflare hook, one publish can start
   two builds. Recommended: keep only this backend's watcher (it covers edits the CMS doesn't signal).
 
-## 8. Notes for the frontend developer
+## 9. Notes for the frontend developer
 
 - **Video iframe** (`src/shared/ui/linked-video.tsx:12-31`): accept only the address shapes of §3.3
   before building Facebook's player URL; add `sandbox="allow-scripts allow-same-origin allow-presentation"`
@@ -413,6 +493,14 @@ agree which scheme the URLs use (§7).
   `src/shared/layout/header.tsx:100,116,183,195,292`, `news/components/ticker-bar.tsx:22`,
   `archive/components/archive-list.tsx:100`, `shared/ui/bits.tsx:38`, `search/search-results.tsx:60`,
   `press/media-kit-page.tsx:61`.
-- **Rich text**: render `Doc` with an allowlist, never as HTML; plain strings as text.
+- **Paths changed**: everything is under `/api/v1/public/` (§3). Bodies are HTML now (§2.1);
+  `menus` moved out of settings to `/public/menus`; `/public/videos` lists unattached videos only.
+- **Forms**: send keys, not Arabic labels, for `governorate`, `kind` and the contact `subject` (§5;
+  today `petition-form.tsx:85,93` and `contact-form.tsx:83` send the labels). Name the file input
+  `files[]`. Add the Turnstile widget with `action` = `contact` / `petition` / `newsletter`. Show each
+  `errors[field]` under its field; show the `reference` after a `201`. On `503 NOT_AVAILABLE` show
+  "not available yet". The newsletter's confirm and unsubscribe pages read `?token=` from the CMS's
+  e-mail link and `POST` it.
+- **Rich text**: `body` is clean HTML from this API (§2.1); every other string is plain text.
 - **Redirects**: whatever writes `public/_redirects` must refuse `//…` and `/\…`.
 - **The token**: `PUBLIC_API_BUILD_TOKEN`, a Cloudflare secret, read only in build-time code.

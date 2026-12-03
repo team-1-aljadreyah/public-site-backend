@@ -1,9 +1,13 @@
 # Public Site Backend
 
-A **read-only** API that the public website (`project-minsiter-`, a static Next.js export on
-Cloudflare Pages) calls **at build time, from Cloudflare's build servers**. No browser calls it
-(so it sends no CORS headers). It only displays content: it has no forms, stores no personal data
-and never writes to the CMS.
+The API of the public website (`project-minsiter-`, a static Next.js export on Cloudflare Pages):
+
+- **Read endpoints** (`GET /api/v1/public/…`), called **at build time, from Cloudflare's build
+  servers**, with a build token. No browser calls them (no CORS).
+- **Forms** (`POST /api/v1/public/contact-messages`, `petitions`, `newsletter/…`), called from
+  visitors' browsers (CORS for the site only). Each submission is checked (fields, Turnstile, limits)
+  and **forwarded, signed, to the CMS's intake**; this app stores no submission, file or personal
+  data, and never writes to the CMS database.
 
 It reads from two places:
 
@@ -91,7 +95,8 @@ MYSQL_IT_HOST=127.0.0.1 MYSQL_IT_PORT=33068 MYSQL_IT_PASSWORD=root-local-only ph
 ## DevOps checklist
 
 - [ ] Confirm the production engine and version: `SELECT VERSION();` should start with `8.0` (MySQL 8+,
-      the engine this app is built and tested for).
+      the engine this app is built and tested for). The CMS owner reported MariaDB 10.11.20 on the live
+      server: if so, tell us; the read-only check below then uses `@@session.tx_read_only`.
 - [ ] **Pick the setup that fits the hosting** (`php artisan site:grants-sql --help`):
   - **Own server / root access** (`--mode=grants`, default): a MySQL admin creates the read-only user with
     column-level grants, the settings view and the public-media view. Host `localhost` if this app runs
@@ -149,10 +154,20 @@ MYSQL_IT_HOST=127.0.0.1 MYSQL_IT_PORT=33068 MYSQL_IT_PASSWORD=root-local-only ph
 - [ ] Generate the build token (`openssl rand -hex 32`, at least 32 characters) and set the same value
       as `PUBLIC_API_BUILD_TOKEN` in this app's `.env` and as a **secret** (not a plain variable, never
       `NEXT_PUBLIC_`) in the Cloudflare Pages project, with `PUBLIC_API_URL=https://<api-host>/api/v1`.
-      Check: `curl -sS -H "X-Build-Token: <token>" https://<api-host>/api/v1/site` → `200`, and without
+      Check: `curl -sS -H "X-Build-Token: <token>" https://<api-host>/api/v1/public/settings` → `200`, and without
       the header → `401`. **Rotating it** (e.g. when someone leaves, or once a year): set the new value in
       Cloudflare first, then in `.env`, then `php artisan config:clear`, then trigger a build to confirm.
       A build that runs between the two steps fails with `401` and can simply be retried.
+- [ ] **Forms** (they answer `503 "Not available yet"` until this is done): `FORMS_INTAKE_URL` (the CMS's
+      base URL, https) and `FORMS_INTAKE_KEY` (≥ 32 characters, `openssl rand -hex 32`, given to the CMS
+      owner by a private channel, never in the site); `TURNSTILE_SECRET_KEY` (Cloudflare → Turnstile;
+      the **site** key goes to the frontend as `NEXT_PUBLIC_TURNSTILE_SITE_KEY`, with the site's
+      hostname(s) in the widget); `FORMS_ALLOWED_ORIGINS=https://mp.ama8.uk` (add the final domain,
+      comma-separated, when it exists). Give the CMS owner this server's outgoing IP for the intake's
+      allowlist. Contract: `docs/intake-contract.md`.
+- [ ] PHP limits for petitions (MultiPHP INI Editor): `upload_max_filesize = 5M`, `post_max_size = 16M`,
+      `max_file_uploads = 5` or more, `file_uploads = On`. Uploads live only in PHP's temp folder for the
+      request; nothing is kept. The per-IP form limits need the real client IP (see the proxy item above).
 - [ ] Set `SITE_FACEBOOK_PAGES` to the office's Facebook page handle(s) (e.g. `alkhazaliofc`): only that
       page's videos are served. Leave `SITE_FACEBOOK_REELS=false` unless the team decides to accept reel
       links (a reel address doesn't say which page it belongs to).
@@ -204,11 +219,11 @@ Read from `cms-backend` (v1 on 2026-12-01, v2 `04099b0` on 2026-12-02); the CMS 
 
 ## API
 
-The OpenAPI description of the read API is `docs/openapi.yaml` (load it in Swagger UI or an editor;
-the API itself serves no Swagger page). The forms of the spec's section 3 are designed in
-`docs/forms-design.md` and not built yet.
+The OpenAPI description is `docs/openapi.yaml` (load it in Swagger UI or editor.swagger.io; the API
+itself serves no Swagger page). The forms: `docs/backend.md` §5, `docs/forms-design.md`, and the
+CMS side `docs/intake-contract.md`.
 
-Every endpoint except `/health` requires `X-Build-Token`; unknown paths without it are `401` too (= `PUBLIC_API_BUILD_TOKEN`, at least 32
+Every read endpoint requires `X-Build-Token`; unknown paths without it are `401` too (= `PUBLIC_API_BUILD_TOKEN`, at least 32
 characters, a Cloudflare build secret on the site side); without a valid one the answer is `401`.
 The build is never rate-limited. Everything without a valid token (`/health`, failed attempts,
 unknown paths) shares a low per-IP limit (`PUBLIC_API_UNTRUSTED_PER_MINUTE`, default 30), so the
@@ -216,8 +231,10 @@ token can't be brute-forced and the server can't be flooded. With no token confi
 protected endpoint answers `401` (fails closed). Site-side settings and rules:
 [docs/backend.md §1.1](docs/backend.md).
 
-All `GET`, under `/api/v1`: `site`, `homepage`, `content`, `content/{slug}`, `videos`, `people`,
-`committees`, `albums`, `downloads`, `programme`, `pages`, `pages/{key}`, `health`.
+Under `/api/v1/public/`, `GET`: `content`, `content/{slug}`, `announcements`, `videos`, `homepage`,
+`menus`, `settings`, `committees`, `programme`, `faq`, `citizen-page`, `info-pages`, `info-pages/{page}`,
+`people`, `albums`, `downloads`. `POST` (forms): `contact-messages`, `petitions`,
+`newsletter/subscribe`, `newsletter/confirm`, `newsletter/unsubscribe`. Plus `GET /api/v1/health`.
 The contract (shapes, rules, slugs): [docs/backend.md](docs/backend.md).
 
 ## Layout
@@ -226,6 +243,7 @@ The contract (shapes, rules, slugs): [docs/backend.md](docs/backend.md).
 app/Modules/Cms/            PublicVisibility (what is public), CmsTables (what we read)
 app/Modules/ContentFiles/   content/ loader + validation rules
 app/Modules/Deploy/         ChangeFingerprint, RebuildWatcher, DeployHook, DeployState
+app/Modules/Forms/          FormRules, FormGuard (origin, size, limits), Turnstile, Intake (signed forward)
 app/Modules/PublicApi/      repositories + presenters behind the endpoints
 app/Support/Cms/CmsModel    read-only base model for CMS tables
 content/                    JSON content files (docs/content-files.md)

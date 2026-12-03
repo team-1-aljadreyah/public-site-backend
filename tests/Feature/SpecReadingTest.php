@@ -66,27 +66,28 @@ it('serves Facebook videos from the library with platform, url and cover; never 
     libraryVideo('m_priv', 'https://www.facebook.com/alkhazaliofc/videos/44', visibility: 'private');
     cmsContent('c_1', $this->now, ['type' => 'statement', 'video_id' => 'm_fb']);
 
-    $item = $this->getJson('/api/v1/content/c-1')->assertOk()->json('video');
+    $item = $this->getJson('/api/v1/public/content/c-1')->assertOk()->json('video');
     expect($item)->toMatchArray([
         'id' => 'm_fb', 'platform' => 'facebook', 'url' => 'https://www.facebook.com/alkhazaliofc/videos/42',
         'embedUrl' => null, 'rumbleId' => null, 'length' => null,
         'cover' => ['src' => 'https://media.example.gov.iq/cover.jpg', 'width' => null, 'height' => null],
     ]);
 
-    $videos = $this->getJson('/api/v1/videos')->assertOk()->json('videos');
-    expect(array_column($videos, 'id'))->toBe(['m_fb'])
-        ->and(json_encode($videos))->not->toContain('youtube')->not->toContain('otherpage');
+    // Attached to c_1, so not in the library list; the others are refused or private.
+    $videos = $this->getJson('/api/v1/public/videos')->assertOk()->json('videos');
+    expect($videos)->toBe([]);
 });
 
-it('lists library videos that are not attached to any item, with null item fields', function () {
+it('lists library videos that are not attached to any item', function () {
     libraryVideo('m_rumble', 'https://rumble.com/vab1-office.html', 'https://rumble.com/embed/vab1/', 'ready');
     libraryVideo('m_pending', 'https://rumble.com/vab2-x.html'); // not resolved yet: not playable
 
-    $videos = $this->getJson('/api/v1/videos')->assertOk()->json();
+    $videos = $this->getJson('/api/v1/public/videos')->assertOk()->json();
 
     expect($videos['total'])->toBe(1)
         ->and($videos['videos'][0])->toMatchArray(['id' => 'm_rumble', 'platform' => 'rumble', 'url' => 'https://rumble.com/vab1-office.html',
-            'embedUrl' => 'https://rumble.com/embed/vab1/', 'contentSlug' => null, 'type' => null, 'publishAt' => null, 'title' => null]);
+            'embedUrl' => 'https://rumble.com/embed/vab1/'])
+        ->and($videos['videos'][0])->not->toHaveKey('contentSlug');
 });
 
 // ---------------------------------------------------------------- YouTube refused everywhere
@@ -119,8 +120,8 @@ it('drops YouTube from rich text, menus, social links and redirects', function (
         ])],
     ]);
 
-    $body = json_encode($this->getJson('/api/v1/content/c-1')->json('texts.ar.body'));
-    $site = json_encode($this->getJson('/api/v1/site')->json());
+    $body = json_encode($this->getJson('/api/v1/public/content/c-1')->json('texts.ar.body'));
+    $site = json_encode($this->getJson('/api/v1/public/settings')->json());
 
     expect($body)->not->toContain('youtu')->toContain('watch')
         ->and($site)->not->toContain('youtu');
@@ -137,7 +138,7 @@ it('lists the official accounts with platform, handle and URL, including TikTok 
         ['id' => 's5', 'label' => ['ar' => 'x'], 'platform' => 'x', 'target' => ['kind' => 'url', 'url' => 'javascript:alert(1)']],
     ])]);
 
-    $social = $this->getJson('/api/v1/site')->json('social');
+    $social = $this->getJson('/api/v1/public/settings')->json('social');
 
     expect(array_column($social, 'platform'))->toBe(['facebook', 'tiktok', 'threads'])
         ->and($social[0])->toBe(['platform' => 'facebook', 'handle' => ['ar' => '@alkhazaliofc', 'en' => '@alkhazaliofc', 'ku' => null, 'syr' => null], 'url' => 'https://www.facebook.com/alkhazaliofc']);
@@ -159,8 +160,8 @@ it('builds the biography page from the approved record of the configured person,
         ],
     ])]);
 
-    expect($this->getJson('/api/v1/pages')->json('pages'))->toContain('biography');
-    $bio = $this->getJson('/api/v1/pages/biography')->assertOk()->json();
+    expect($this->getJson('/api/v1/public/info-pages')->json('pages'))->toContain('biography');
+    $bio = $this->getJson('/api/v1/public/info-pages/biography')->assertOk()->json();
 
     expect($bio['name']['en'])->toBe('Name')
         ->and($bio['title']['ar'])->toBe('نائب رئيس مجلس الوزراء')
@@ -169,7 +170,7 @@ it('builds the biography page from the approved record of the configured person,
         ->and(json_encode($bio))->not->toContain('private@');
 
     File::put("{$dir}/settings.json", json_encode(['staffEmailUrl' => null, 'biographyPersonCode' => 'P-NOBODY']));
-    $this->getJson('/api/v1/pages/biography')->assertNotFound();
+    $this->getJson('/api/v1/public/info-pages/biography')->assertNotFound();
 });
 
 it('keeps the extended programme icon set', function () {
@@ -179,5 +180,5 @@ it('keeps the extended programme icon set', function () {
     cms()->table('programme_files')->insert(['id' => 'pf_1', 'sort_order' => 0, 'published_at' => ts($this->now)]);
     cms()->table('programme_file_versions')->insert(['programme_id' => 'pf_1', 'version_type' => 'live', 'slug' => 'health', 'icon' => 'health', 'stage' => 'planning']);
 
-    expect($this->getJson('/api/v1/programme')->json('files.0.icon'))->toBe('health');
+    expect($this->getJson('/api/v1/public/programme')->json('files.0.icon'))->toBe('health');
 });

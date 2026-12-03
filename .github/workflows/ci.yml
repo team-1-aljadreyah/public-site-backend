@@ -35,6 +35,8 @@ jobs:
           coverage: none
       - run: composer install --no-interaction --no-progress --prefer-dist
       - run: composer audit
+      - name: OpenAPI file is valid YAML
+        run: python3 -c "import yaml; d = yaml.safe_load(open('docs/openapi.yaml')); assert d['openapi'].startswith('3.')"
       - run: cp .env.example .env && php artisan key:generate
       - name: Content files are valid
         run: php artisan site:check-content

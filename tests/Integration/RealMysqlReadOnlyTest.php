@@ -228,18 +228,18 @@ it('serves every endpoint and runs the rebuild watcher with only the generated g
     config(['site.build_token' => TEST_BUILD_TOKEN, 'cache.default' => 'array']);
     $this->withHeaders(['X-Build-Token' => TEST_BUILD_TOKEN]);
 
-    foreach (['site', 'homepage', 'content', 'content/sample', 'videos', 'people', 'committees', 'albums', 'downloads', 'programme', 'pages', ...(CmsSchema::version() !== 'v1' ? ['pages/faq'] : [])] as $path) {
-        $response = $this->getJson("/api/v1/{$path}");
+    foreach (['settings', 'menus', 'homepage', 'content', 'content/sample', 'announcements', 'videos', 'people', 'committees', 'albums', 'downloads', 'programme', 'info-pages', ...(CmsSchema::version() !== 'v1' ? ['faq'] : [])] as $path) {
+        $response = $this->getJson("/api/v1/public/{$path}");
         expect($response->status())->toBe(200, "/{$path}: ".$response->getContent());
     }
-    expect($this->getJson('/api/v1/content/sample')->json('video.captions.ar.0.text'))->toBe('مرحبا')
-        ->and($this->getJson('/api/v1/committees')->json('committees.0.news'))->toBe(['sample'])
-        ->and($this->getJson('/api/v1/homepage')->json('blocks.0.items.ar'))->toBe(['sample']);
+    expect($this->getJson('/api/v1/public/content/sample')->json('video.captions.ar.0.text'))->toBe('مرحبا')
+        ->and($this->getJson('/api/v1/public/committees')->json('committees.0.news'))->toBe(['sample'])
+        ->and($this->getJson('/api/v1/public/homepage')->json('blocks.0.items.ar'))->toBe(['sample']);
 
     if (CmsSchema::version() !== 'v1') {
-        $site = $this->getJson('/api/v1/site')->json();
-        expect($this->getJson('/api/v1/content/sample')->json('texts.en.title'))->toBe('Live statement')
-            ->and($this->getJson('/api/v1/programme')->json('files.0'))->toMatchArray(['committee' => 'c', 'news' => ['sample']])
+        $site = $this->getJson('/api/v1/public/settings')->json();
+        expect($this->getJson('/api/v1/public/content/sample')->json('texts.en.title'))->toBe('Live statement')
+            ->and($this->getJson('/api/v1/public/programme')->json('files.0'))->toMatchArray(['committee' => 'c', 'news' => ['sample']])
             ->and($site['contact']['email'])->toBe('info@example.gov.iq')
             ->and($site['redirects'])->toBe([['from' => '/old', 'to' => '/news', 'status' => 301]])
             ->and(json_encode($site))->not->toContain('SECRET');
@@ -274,7 +274,7 @@ it('serves only public, non-video files through the media view, never a private 
 
     config(['site.media_base_url' => 'https://media.example.test', 'site.build_token' => TEST_BUILD_TOKEN, 'cache.default' => 'array']);
     $admin->table('seo_settings')->insert(['id' => 'default', 'title_template_json' => '{}', 'description_json' => '{}', 'share_image_id' => 'm_pub', 'sitemap_excluded_json' => '[]']);
-    expect($this->withHeaders(['X-Build-Token' => TEST_BUILD_TOKEN])->getJson('/api/v1/site')->json('seo.shareImage'))
+    expect($this->withHeaders(['X-Build-Token' => TEST_BUILD_TOKEN])->getJson('/api/v1/public/settings')->json('seo.shareImage'))
         ->toBe(['src' => 'https://media.example.test/public/2026/a.jpg', 'width' => 800, 'height' => 600]);
 })->group('mysql');
 
@@ -328,8 +328,8 @@ it('works on shared cPanel hosting: views made by the CMS account user, our user
         $this->artisan('site:check-cms-schema')->assertSuccessful();
         config(['site.build_token' => TEST_BUILD_TOKEN, 'cache.default' => 'array']);
         $this->withHeaders(['X-Build-Token' => TEST_BUILD_TOKEN]);
-        foreach (['site', 'homepage', 'content', 'content/pub', 'videos', 'people', 'committees', 'programme', 'pages'] as $path) {
-            expect($this->getJson("/api/v1/{$path}")->status())->toBe(200, $path);
+        foreach (['settings', 'menus', 'homepage', 'content', 'content/pub', 'announcements', 'videos', 'people', 'committees', 'programme', 'info-pages'] as $path) {
+            expect($this->getJson("/api/v1/public/{$path}")->status())->toBe(200, $path);
         }
     } finally {
         DB::purge('cms');

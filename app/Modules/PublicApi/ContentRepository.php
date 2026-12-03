@@ -7,6 +7,7 @@ namespace App\Modules\PublicApi;
 use App\Modules\Cms\CmsFeatures;
 use App\Modules\Cms\PublicVisibility as V;
 use App\Modules\PublicApi\Support\Fields;
+use App\Modules\PublicApi\Support\Html;
 use App\Modules\PublicApi\Support\Media;
 use App\Modules\PublicApi\Support\Safe;
 use App\Modules\PublicApi\Support\Text;
@@ -157,7 +158,13 @@ final class ContentRepository
                     static fn ($m): bool => is_string($m) && MediaLibrary::isId($m)
                 ));
             }
-            app(MediaLibrary::class)->prefetch([...$items->pluck('art')->all(), ...array_merge([], ...array_values($albums))]);
+            $fileIds = [];
+            foreach ($items as $item) {
+                foreach (array_slice((array) Text::json($item->files_json, []), 0, 50) as $f) {
+                    $fileIds[] = is_array($f) ? ($f['mediaId'] ?? null) : null;
+                }
+            }
+            app(MediaLibrary::class)->prefetch([...$items->pluck('art')->all(), ...array_merge([], ...array_values($albums)), ...$fileIds]);
 
             $texts = [];
             foreach ($db->table('content_translations')->whereIn('content_id', $chunk)->where('lang', V::ORIGINAL_LANG)->get($textColumns) as $row) {
@@ -233,7 +240,7 @@ final class ContentRepository
                 'seoSlug' => is_string($seo['slug'] ?? null) ? $seo['slug'] : null,
                 'seoTitle' => is_string($seo['title'] ?? null) ? $seo['title'] : '',
                 'seoDescription' => is_string($seo['description'] ?? null) ? $seo['description'] : '',
-            ] + ($withBody ? ['body' => Safe::doc($snap['body'] ?? null)] : []);
+            ] + ($withBody ? ['body' => Html::fromDoc($snap['body'] ?? null)] : []);
         }
 
         return [
@@ -242,7 +249,7 @@ final class ContentRepository
             'seoSlug' => $row->seo_slug ?? null,
             'seoTitle' => (string) $row->seo_title,
             'seoDescription' => (string) $row->seo_description,
-        ] + ($withBody ? ['body' => Safe::doc(Text::json($row->body_json, null))] : []);
+        ] + ($withBody ? ['body' => Html::fromDoc(Text::json($row->body_json, null))] : []);
     }
 
     /** @return array<string, mixed> */
@@ -308,18 +315,25 @@ final class ContentRepository
         return $r['id'];
     }
 
-    /** @return list<array{name: string, kind: ?string, size: ?string, url: null}> */
+    /**
+     * Attached files. The CMS stores { name, kind, size } today; an entry with a media library id
+     * (`mediaId`, requested from the CMS) gets its public URL through the public-media view.
+     * Never the CMS's logged-in /media/{id}/download path.
+     *
+     * @return list<array{name: string, kind: ?string, size: ?string, url: ?string}>
+     */
     private function files(mixed $raw): array
     {
         $out = [];
+        $media = app(MediaLibrary::class);
         foreach (is_array($raw) ? array_slice($raw, 0, 50) : [] as $file) {
             if (is_array($file) && is_string($file['name'] ?? null) && trim($file['name']) !== '') {
+                $public = $media->file($file['mediaId'] ?? null);
                 $out[] = [
                     'name' => mb_substr(trim($file['name']), 0, 255),
                     'kind' => Safe::name($file['kind'] ?? null),
-                    'size' => is_string($file['size'] ?? null) ? mb_substr($file['size'], 0, 32) : null,
-                    // The CMS stores no link to the file yet (files_json is { name, kind, size }).
-                    'url' => null,
+                    'size' => is_string($file['size'] ?? null) ? mb_substr($file['size'], 0, 32) : ($public['size'] ?? null),
+                    'url' => $public['url'] ?? null,
                 ];
             }
         }

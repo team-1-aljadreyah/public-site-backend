@@ -55,7 +55,7 @@ check() { # base path expected ("blocked" = 403 or 404); the marker must never a
 }
 for port in 18081 18082; do
   check $port /api/v1/health 200
-  check $port /api/v1/site 401
+  check $port /api/v1/public/settings 401
   for p in /.env /.env.example /.git/config /.git/HEAD /.htaccess /composer.json /composer.lock \
            /storage/logs/laravel.log /storage/app/private/deploy-state.json /vendor/autoload.php \
            /content/settings.json /config/site.php /docs/backend.md /README.md /artisan /phpunit.xml \

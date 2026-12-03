@@ -32,6 +32,16 @@ return [
     // pictures and files are this + their storage key, read from the public_site_media view.
     'media_base_url' => env('SITE_MEDIA_BASE_URL'),
 
+    // Public forms: validated here, forwarded to the CMS intake (option A), nothing stored here.
+    // Until intake_url and intake_key are set, the forms answer 503 "Not available yet".
+    'forms' => [
+        'intake_url' => env('FORMS_INTAKE_URL'),          // https://<cms-api-host> (…/internal/intake/{kind} is added)
+        'intake_key' => env('FORMS_INTAKE_KEY'),          // shared HMAC key, at least 32 characters
+        'turnstile_secret' => env('TURNSTILE_SECRET_KEY'),
+        // The site's exact https origins (comma-separated): CORS, the Origin check and Turnstile's hostname.
+        'origins' => env('FORMS_ALLOWED_ORIGINS', 'https://mp.ama8.uk'),
+    ],
+
     'deploy' => [
         // Cloudflare Pages deploy hook. Secret: never logged and never returned by the API.
         'hook_url' => env('CLOUDFLARE_PAGES_DEPLOY_HOOK'),

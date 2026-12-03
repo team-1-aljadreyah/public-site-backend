@@ -1,17 +1,27 @@
 openapi: 3.1.0
 info:
-  title: Public Site API (read)
-  version: 2.0.0
+  title: Public Site API
+  version: 3.0.0
   description: |
-    Read-only API that the public website's static build calls (contract: docs/backend.md).
-    Published content only. Every endpoint except /health needs the X-Build-Token header.
-    All text comes in four languages (ar, en, ku, syr); a language that isn't public is null.
-    Dates are ISO 8601 UTC. Rich text is Tiptap JSON, never HTML; every other string is plain text.
+    The API of the public website (contract: docs/backend.md).
+
+    **Read endpoints** (`GET /public/...`) are called only by the site's build on Cloudflare Pages,
+    with the `X-Build-Token` header (a Cloudflare build secret, never a `NEXT_PUBLIC_` variable).
+    Published content only. All text in four languages (ar, en, ku, syr); a language that isn't public
+    is `null`. Dates are ISO 8601 UTC (`2026-12-03T09:00:00Z`). `body` is clean HTML (docs/backend.md §2.1);
+    every other string is plain text. Image and file URLs are public https URLs, never the CMS's
+    logged-in download path. Lists are paged, 200 per page.
+
+    **Forms** (`POST /public/contact-messages`, `/public/petitions`, `/public/newsletter/...`) are called
+    from visitors' browsers: no build token; CORS for the site's origins only, no cookies; Cloudflare
+    Turnstile; per-IP limits. Submissions are forwarded to the CMS, which keeps them; this API stores
+    nothing. Until the CMS intake is connected they answer `503 NOT_AVAILABLE`.
 servers:
   - url: https://{apiHost}/api/v1
     variables:
       apiHost:
         default: api.example.gov.iq
+        description: Set by DevOps; the site reads it from NEXT_PUBLIC_API_URL.
 security:
   - buildToken: []
 components:
@@ -20,50 +30,79 @@ components:
       type: apiKey
       in: header
       name: X-Build-Token
-      description: Shared secret held by the Cloudflare Pages build only (never NEXT_PUBLIC_).
+      description: |
+        Shared secret held by the Cloudflare Pages build only (Settings → Variables and secrets →
+        encrypted variable, e.g. PUBLIC_API_BUILD_TOKEN). Never NEXT_PUBLIC_, never in the browser.
+        Without it (or with a wrong one) every read endpoint answers 401.
   parameters:
     page:
       name: page
       in: query
       required: false
       schema: { type: integer, minimum: 1, maximum: 100000, default: 1 }
+  headers:
+    RetryAfter:
+      schema: { type: integer }
+      description: Seconds to wait.
   responses:
     Unauthenticated:
       description: Missing or wrong build token.
-      content:
-        application/json:
-          schema: { $ref: '#/components/schemas/Error' }
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
     NotFound:
       description: Not found (or not public).
-      content:
-        application/json:
-          schema: { $ref: '#/components/schemas/Error' }
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
     Validation:
-      description: Invalid query parameter.
-      content:
-        application/json:
-          schema: { $ref: '#/components/schemas/Error' }
+      description: Invalid input. `errors` is field → code.
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
     RateLimited:
-      description: Too many requests without a valid build token.
-      headers:
-        Retry-After: { schema: { type: integer } }
+      description: Too many requests.
+      headers: { Retry-After: { $ref: '#/components/headers/RetryAfter' } }
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    Forbidden:
+      description: The request doesn't come from the site's origin.
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    TooLarge:
+      description: The request is too large (petitions 16 MB, others 32 KB).
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    NotAvailable:
+      description: '`NOT_AVAILABLE`: the forms are not connected to the CMS yet; or `UNAVAILABLE`: Turnstile could not be reached (try later).'
+      headers: { Retry-After: { $ref: '#/components/headers/RetryAfter' } }
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    IntakeFailed:
+      description: The CMS did not accept the submission right now (`INTAKE_FAILED`). Nothing was kept; the visitor can try again.
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    Received:
+      description: Received by the CMS. Show the reference number to the visitor.
       content:
         application/json:
-          schema: { $ref: '#/components/schemas/Error' }
+          schema:
+            type: object
+            required: [reference, received]
+            properties:
+              reference: { type: string, pattern: '^[A-Z]{1,3}-\d{4}-\d{1,9}$', examples: [P-2026-000124] }
+              received: { type: string, format: date-time }
   schemas:
     Error:
       type: object
       required: [message, code]
       properties:
         message: { type: string }
-        code: { type: string, enum: [BAD_REQUEST, UNAUTHENTICATED, NOT_FOUND, METHOD_NOT_ALLOWED, VALIDATION, RATE_LIMITED, SERVER_ERROR] }
-        errors: { type: object, additionalProperties: { type: string } }
+        code:
+          type: string
+          enum: [BAD_REQUEST, UNAUTHENTICATED, FORBIDDEN, NOT_FOUND, METHOD_NOT_ALLOWED, TOO_LARGE, VALIDATION, RATE_LIMITED,
+            NOT_AVAILABLE, UNAVAILABLE, INTAKE_FAILED, SERVER_ERROR]
+        errors:
+          type: object
+          description: field → code
+          additionalProperties:
+            type: string
+            enum: [required, badPhone, badEmail, tooShort, tooLong, invalid, unknown, tooMany, tooBig, badType, captcha, duplicate, range]
     Lang: { type: string, enum: [ar, en, ku, syr] }
     L:
       type: object
       required: [ar, en, ku, syr]
       properties:
-        ar: { type: string }
+        ar: { type: [string, 'null'] }
         en: { type: [string, 'null'] }
         ku: { type: [string, 'null'] }
         syr: { type: [string, 'null'] }
@@ -71,16 +110,17 @@ components:
       type: object
       required: [src, width, height]
       properties:
-        src: { type: string, format: uri, description: 'Public https URL.' }
+        src: { type: string, format: uri, description: Public https URL (the public media bucket or an https address). }
         width: { type: [integer, 'null'] }
         height: { type: [integer, 'null'] }
-    Doc:
+    File:
       type: object
-      description: Tiptap JSON (docs/backend.md §2.1). Allowed nodes and marks only.
-      required: [type, content]
+      required: [name, kind, size, url]
       properties:
-        type: { const: doc }
-        content: { type: array, items: { type: object } }
+        name: { type: string }
+        kind: { type: [string, 'null'] }
+        size: { type: [string, 'null'], examples: [240 KB] }
+        url: { type: [string, 'null'], format: uri, description: Public https URL; null while the CMS stores no link for the file. }
     Paged:
       type: object
       required: [page, perPage, total, pages]
@@ -101,7 +141,12 @@ components:
             slug: { type: [string, 'null'] }
             title: { type: string }
             description: { type: string }
-        body: { $ref: '#/components/schemas/Doc' }
+        body:
+          type: string
+          description: |
+            Clean HTML, only on GET /public/content/{slug}. Tags: p h2 h3 ul ol li blockquote hr br table tbody tr th td
+            strong em u a img. Attributes: a[href rel], img[src alt loading decoding], p/h2/h3[class=align-left|center|right|justify].
+            Links: https:// or a site path; pictures: https:// only. No scripts, styles, event handlers or iframes.
     Cue:
       type: object
       properties:
@@ -115,11 +160,11 @@ components:
         id: { type: string }
         platform: { type: string, enum: [rumble, facebook] }
         url: { type: string, format: uri }
-        embedUrl: { type: [string, 'null'] }
+        embedUrl: { type: [string, 'null'], description: 'rumble only: https://rumble.com/embed/<id>/' }
         rumbleId: { type: [string, 'null'] }
         art: { type: [string, 'null'] }
         cover: { oneOf: [{ $ref: '#/components/schemas/Image' }, { type: 'null' }] }
-        length: { type: [string, 'null'] }
+        length: { type: [string, 'null'], examples: ['12:05', '1:02:03'] }
         captions:
           type: object
           additionalProperties: { oneOf: [{ type: array, items: { $ref: '#/components/schemas/Cue' } }, { type: 'null' }] }
@@ -139,7 +184,7 @@ components:
         noindex: { type: boolean }
         art: { type: [string, 'null'] }
         cover: { oneOf: [{ $ref: '#/components/schemas/Image' }, { type: 'null' }] }
-        photos: { type: array, items: { $ref: '#/components/schemas/Image' } }
+        photos: { type: array, items: { $ref: '#/components/schemas/Image' }, description: The album after the cover, in order (C100). }
         texts:
           type: object
           properties:
@@ -147,16 +192,10 @@ components:
             en: { oneOf: [{ $ref: '#/components/schemas/Texts' }, { type: 'null' }] }
             ku: { oneOf: [{ $ref: '#/components/schemas/Texts' }, { type: 'null' }] }
             syr: { oneOf: [{ $ref: '#/components/schemas/Texts' }, { type: 'null' }] }
-        fields: { type: object, description: 'visit: place, party; decision: doc {no, kind, issued}; announcement: level, until.' }
-        files:
-          type: array
-          items:
-            type: object
-            properties:
-              name: { type: string }
-              kind: { type: [string, 'null'] }
-              size: { type: [string, 'null'] }
-              url: { type: 'null' }
+        fields:
+          type: object
+          description: 'visit: { place: L, party: L }; decision: { doc: { no, kind, issued } }; announcement: { level, until }.'
+        files: { type: array, items: { $ref: '#/components/schemas/File' } }
         video: { oneOf: [{ $ref: '#/components/schemas/Video' }, { type: 'null' }] }
         people:
           type: array
@@ -165,6 +204,58 @@ components:
             properties:
               personId: { type: string }
               role: { type: string, enum: [participant, speaker, mentioned] }
+    ContentPage:
+      allOf:
+        - { $ref: '#/components/schemas/Paged' }
+        - type: object
+          properties:
+            items: { type: array, items: { $ref: '#/components/schemas/ContentItem' } }
+    MenuItem:
+      type: object
+      required: [id, label, kind, href]
+      properties:
+        id: { type: string }
+        label: { $ref: '#/components/schemas/L' }
+        kind: { type: string, enum: [section, content, category, url] }
+        href: { type: [string, 'null'], description: A site path or an https URL; null for category links. }
+        contentSlug: { type: string }
+        categoryId: { type: string }
+        platform: { type: string, enum: [facebook, x, instagram, tiktok, threads, telegram] }
+        children: { type: array, items: { $ref: '#/components/schemas/MenuItem' } }
+    Settings:
+      type: object
+      properties:
+        identity: { type: object, properties: { siteName: { $ref: '#/components/schemas/L' }, officeName: { $ref: '#/components/schemas/L' }, footer: { $ref: '#/components/schemas/L' }, copyright: { $ref: '#/components/schemas/L' } } }
+        contact: { type: object, properties: { email: { type: [string, 'null'] }, phone: { type: [string, 'null'] }, address: { $ref: '#/components/schemas/L' } } }
+        languages: { type: object, properties: { order: { type: array, items: { $ref: '#/components/schemas/Lang' } }, enabled: { type: array, items: { $ref: '#/components/schemas/Lang' } } } }
+        maintenance: { type: object, properties: { enabled: { type: boolean }, message: { type: [string, 'null'] }, until: { type: [string, 'null'], format: date-time } } }
+        staffEmailUrl: { type: [string, 'null'] }
+        seo:
+          type: object
+          properties:
+            titleTemplate: { $ref: '#/components/schemas/L' }
+            defaultDescription: { $ref: '#/components/schemas/L' }
+            shareImage: { oneOf: [{ $ref: '#/components/schemas/Image' }, { type: 'null' }] }
+            sitemapExcluded: { type: array, items: { type: string } }
+        redirects:
+          type: array
+          items: { type: object, properties: { from: { type: string }, to: { type: string }, status: { type: integer, enum: [301, 302] } } }
+        social:
+          type: array
+          items:
+            type: object
+            properties:
+              platform: { type: string, enum: [facebook, x, instagram, tiktok, threads, telegram] }
+              handle: { $ref: '#/components/schemas/L' }
+              url: { type: string, format: uri }
+        categories: { type: array, items: { type: object } }
+        tags: { type: array, items: { type: object } }
+    Agree:
+      description: 'Must be true (multipart: "true", "1" or "on").'
+      oneOf: [{ type: boolean, const: true }, { type: string, enum: ['true', '1', 'on'] }]
+    Turnstile:
+      type: string
+      description: The Cloudflare Turnstile token. Widget action must be "contact", "petition" or "newsletter" to match the form.
 paths:
   /health:
     get:
@@ -174,42 +265,21 @@ paths:
         '200': { description: OK, content: { application/json: { schema: { type: object, properties: { ok: { const: true } } } } } }
         '503': { description: The CMS database is unreachable. }
         '429': { $ref: '#/components/responses/RateLimited' }
-  /site:
+  /public/content:
     get:
-      summary: Identity, contact, languages, maintenance, SEO, redirects, social links, menus, categories, tags
-      responses:
-        '200': { description: Site, content: { application/json: { schema: { type: object } } } }
-        '401': { $ref: '#/components/responses/Unauthenticated' }
-  /homepage:
-    get:
-      summary: Live homepage blocks in the CMS's order; item blocks per language
-      responses:
-        '200': { description: Blocks, content: { application/json: { schema: { type: object, properties: { blocks: { type: array, items: { type: object } } } } } } }
-        '401': { $ref: '#/components/responses/Unauthenticated' }
-  /content:
-    get:
-      summary: Public content items, newest first (no bodies)
+      summary: Every published item (news, activities, visits, statements, speeches, decisions, announcements, pages), newest first, no bodies
       parameters:
         - { $ref: '#/components/parameters/page' }
         - name: type
           in: query
           schema: { type: string, enum: [news, activity, visit, statement, speech, decision, announcement, page] }
       responses:
-        '200':
-          description: One page of items
-          content:
-            application/json:
-              schema:
-                allOf:
-                  - { $ref: '#/components/schemas/Paged' }
-                  - type: object
-                    properties:
-                      items: { type: array, items: { $ref: '#/components/schemas/ContentItem' } }
+        '200': { description: One page of items, content: { application/json: { schema: { $ref: '#/components/schemas/ContentPage' } } } }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '422': { $ref: '#/components/responses/Validation' }
-  /content/{slug}:
+  /public/content/{slug}:
     get:
-      summary: One public item with its bodies
+      summary: One published item, with its HTML bodies
       parameters:
         - name: slug
           in: path
@@ -219,9 +289,17 @@ paths:
         '200': { description: Item, content: { application/json: { schema: { $ref: '#/components/schemas/ContentItem' } } } }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '404': { $ref: '#/components/responses/NotFound' }
-  /videos:
+  /public/announcements:
     get:
-      summary: Every playable library video (Rumble, the office's Facebook page)
+      summary: Announcements on the site now (inside their publish/expire window)
+      parameters:
+        - { $ref: '#/components/parameters/page' }
+      responses:
+        '200': { description: One page of announcements, content: { application/json: { schema: { $ref: '#/components/schemas/ContentPage' } } } }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+  /public/videos:
+    get:
+      summary: Library videos not attached to an item (an attached video comes with its item)
       parameters:
         - { $ref: '#/components/parameters/page' }
       responses:
@@ -234,47 +312,75 @@ paths:
                   - { $ref: '#/components/schemas/Paged' }
                   - type: object
                     properties:
-                      videos:
-                        type: array
-                        items:
-                          allOf:
-                            - { $ref: '#/components/schemas/Video' }
-                            - type: object
-                              properties:
-                                contentSlug: { type: [string, 'null'] }
-                                type: { type: [string, 'null'] }
-                                publishAt: { type: [string, 'null'] }
-                                title: { oneOf: [{ $ref: '#/components/schemas/L' }, { type: 'null' }] }
+                      videos: { type: array, items: { $ref: '#/components/schemas/Video' } }
         '401': { $ref: '#/components/responses/Unauthenticated' }
-  /people:
+  /public/homepage:
     get:
-      summary: Approved officials (never e-mail)
+      summary: Live homepage blocks in the CMS's order; item blocks per language
       responses:
-        '200': { description: People, content: { application/json: { schema: { type: object } } } }
+        '200': { description: Blocks, content: { application/json: { schema: { type: object, properties: { blocks: { type: array, items: { type: object } } } } } } }
         '401': { $ref: '#/components/responses/Unauthenticated' }
-  /committees:
+  /public/menus:
+    get:
+      summary: Live menus (main, footer, social)
+      responses:
+        '200':
+          description: Menus
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  menus:
+                    type: object
+                    properties:
+                      main: { type: array, items: { $ref: '#/components/schemas/MenuItem' } }
+                      footer: { type: array, items: { $ref: '#/components/schemas/MenuItem' } }
+                      social: { type: array, items: { $ref: '#/components/schemas/MenuItem' } }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+  /public/settings:
+    get:
+      summary: Identity, contact, languages, maintenance, SEO defaults, redirects, social links (C102), categories, tags
+      responses:
+        '200': { description: Settings, content: { application/json: { schema: { $ref: '#/components/schemas/Settings' } } } }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+  /public/committees:
     get:
       summary: Live committees
       responses:
-        '200': { description: Committees, content: { application/json: { schema: { type: object } } } }
+        '200': { description: Committees, content: { application/json: { schema: { type: object, properties: { committees: { type: array, items: { type: object } } } } } } }
         '401': { $ref: '#/components/responses/Unauthenticated' }
-  /programme:
+  /public/programme:
     get:
       summary: Live programme files in the CMS's order
       responses:
-        '200': { description: Programme, content: { application/json: { schema: { type: object } } } }
+        '200': { description: Programme, content: { application/json: { schema: { type: object, properties: { files: { type: array, items: { type: object } } } } } } }
         '401': { $ref: '#/components/responses/Unauthenticated' }
-  /pages:
+  /public/faq:
     get:
-      summary: Keys of the published fixed pages
+      summary: The published FAQ
+      responses:
+        '200': { description: FAQ, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { type: object } } } } } } }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /public/citizen-page:
+    get:
+      summary: The published citizen affairs page (intro, visible channels, conditions)
+      responses:
+        '200': { description: Page, content: { application/json: { schema: { type: object } } } }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /public/info-pages:
+    get:
+      summary: Keys of the other published fixed pages (media-kit, accessibility, biography, about…)
       responses:
         '200': { description: Keys, content: { application/json: { schema: { type: object, properties: { pages: { type: array, items: { type: string } } } } } } }
         '401': { $ref: '#/components/responses/Unauthenticated' }
-  /pages/{key}:
+  /public/info-pages/{page}:
     get:
-      summary: One fixed page (citizen-affairs, faq, media-kit, accessibility, biography, or a file page)
+      summary: One fixed page (media-kit, accessibility, biography, or a page kept in this repo; body as HTML)
       parameters:
-        - name: key
+        - name: page
           in: path
           required: true
           schema: { type: string, pattern: '^[a-z0-9]+(?:-[a-z0-9]+)*$' }
@@ -282,15 +388,140 @@ paths:
         '200': { description: Page, content: { application/json: { schema: { type: object } } } }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '404': { $ref: '#/components/responses/NotFound' }
-  /albums:
+  /public/people:
+    get:
+      summary: Approved officials named in items (never e-mail)
+      responses:
+        '200': { description: People, content: { application/json: { schema: { type: object, properties: { people: { type: array, items: { type: object } } } } } } }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+  /public/albums:
     get:
       summary: Photo albums (file in this repo)
       responses:
         '200': { description: Albums, content: { application/json: { schema: { type: object } } } }
         '401': { $ref: '#/components/responses/Unauthenticated' }
-  /downloads:
+  /public/downloads:
     get:
       summary: Downloads center (file in this repo)
       responses:
         '200': { description: Downloads, content: { application/json: { schema: { type: object } } } }
         '401': { $ref: '#/components/responses/Unauthenticated' }
+  /public/contact-messages:
+    post:
+      summary: Send a contact message (browser; CORS)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name, email, subject, message, agree, turnstile]
+              properties:
+                name: { type: string, minLength: 2, maxLength: 100 }
+                email: { type: string, maxLength: 191, format: email }
+                phone: { type: string, description: 'Optional. Iraqi mobile: 07XXXXXXXXX (+964 / 00964 accepted).' }
+                subject: { type: string, enum: [general, media, suggestion, complaint] }
+                message: { type: string, minLength: 20, maxLength: 3000 }
+                agree: { $ref: '#/components/schemas/Agree' }
+                turnstile: { $ref: '#/components/schemas/Turnstile' }
+      responses:
+        '201': { $ref: '#/components/responses/Received' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '502': { $ref: '#/components/responses/IntakeFailed' }
+        '503': { $ref: '#/components/responses/NotAvailable' }
+  /public/petitions:
+    post:
+      summary: Send a citizen petition with up to 5 files (browser; CORS)
+      security: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name, phone, governorate, kind, subject, text, agree, turnstile]
+              properties:
+                name: { type: string, minLength: 2, maxLength: 100 }
+                phone: { type: string, description: 'Iraqi mobile: 07XXXXXXXXX (+964 / 00964 accepted).' }
+                governorate:
+                  type: string
+                  enum: [baghdad, basra, nineveh, erbil, najaf, karbala, babil, anbar, diyala, kirkuk, salahaddin, wasit, dhiqar, maysan, muthanna, qadisiyah, duhok, sulaymaniyah, halabja]
+                kind: { type: string, enum: [request, appeal, complaint, suggestion] }
+                subject: { type: string, minLength: 5, maxLength: 200 }
+                text: { type: string, minLength: 30, maxLength: 3000 }
+                agree: { $ref: '#/components/schemas/Agree' }
+                turnstile: { $ref: '#/components/schemas/Turnstile' }
+                'files[]':
+                  type: array
+                  maxItems: 5
+                  description: PDF, JPEG, PNG or WebP (checked by content); each ≤ 5 MB, together ≤ 15 MB. PDFs with scripts or embedded files are refused.
+                  items: { type: string, format: binary }
+      responses:
+        '201': { $ref: '#/components/responses/Received' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '502': { $ref: '#/components/responses/IntakeFailed' }
+        '503': { $ref: '#/components/responses/NotAvailable' }
+  /public/newsletter/subscribe:
+    post:
+      summary: Subscribe (double opt-in; the CMS e-mails a confirmation link). Same answer whatever the address's state.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email, turnstile]
+              properties:
+                email: { type: string, maxLength: 191, format: email }
+                lang: { $ref: '#/components/schemas/Lang' }
+                turnstile: { $ref: '#/components/schemas/Turnstile' }
+      responses:
+        '202': { description: Pending confirmation, content: { application/json: { schema: { type: object, properties: { status: { const: pending } } } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '502': { $ref: '#/components/responses/IntakeFailed' }
+        '503': { $ref: '#/components/responses/NotAvailable' }
+  /public/newsletter/confirm:
+    post:
+      summary: Confirm a subscription with the token from the CMS's e-mail link (the site's page posts it)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false, required: [token], properties: { token: { type: string, pattern: '^[A-Za-z0-9_-]{16,256}$' } } }
+      responses:
+        '200': { description: Confirmed, content: { application/json: { schema: { type: object, properties: { status: { const: confirmed } } } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '502': { $ref: '#/components/responses/IntakeFailed' }
+        '503': { $ref: '#/components/responses/NotAvailable' }
+  /public/newsletter/unsubscribe:
+    post:
+      summary: Unsubscribe with the token from the CMS's e-mail link
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false, required: [token], properties: { token: { type: string, pattern: '^[A-Za-z0-9_-]{16,256}$' } } }
+      responses:
+        '200': { description: Unsubscribed, content: { application/json: { schema: { type: object, properties: { status: { const: unsubscribed } } } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '502': { $ref: '#/components/responses/IntakeFailed' }
+        '503': { $ref: '#/components/responses/NotAvailable' }

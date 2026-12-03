@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Http\Middleware\RequireBuildToken;
+use App\Modules\Forms\FormGuard;
 use App\Support\Cms\CmsModel;
 
 it('reports health without details, sets no cookies, and is not cacheable or indexable', function () {
@@ -60,17 +61,18 @@ it('never lets a CMS model save or delete', function () {
     expect(cms()->table('tags')->count())->toBe(1);
 });
 
-it('exposes only GET routes', function () {
+it('exposes only GET routes, plus POST on exactly the form paths', function () {
     $routes = collect(app('router')->getRoutes()->getRoutes())
-        ->map(fn ($r) => implode('|', $r->methods()).' '.$r->uri())
-        ->values()->all();
+        ->map(fn ($r) => implode('|', $r->methods()).' '.$r->uri());
+    $posts = $routes->filter(fn (string $r) => ! str_starts_with($r, 'GET|HEAD '))->values()->all();
 
-    expect($routes)->each->toStartWith('GET|HEAD api/v1/')
-        ->and($routes)->toContain('GET|HEAD api/v1/content/{slug}');
+    expect($routes->all())->toContain('GET|HEAD api/v1/public/content/{slug}')
+        ->and($posts)->toBe(array_map(fn (string $p) => "POST {$p}", FormGuard::PATHS));
 });
 
-const TOKEN_ONLY_PATHS = ['site', 'homepage', 'content', 'content/some-slug', 'videos', 'people', 'committees',
-    'albums', 'downloads', 'programme', 'pages', 'pages/about'];
+const TOKEN_ONLY_PATHS = ['public/settings', 'public/menus', 'public/homepage', 'public/content', 'public/content/some-slug',
+    'public/announcements', 'public/videos', 'public/people', 'public/committees', 'public/albums', 'public/downloads',
+    'public/programme', 'public/faq', 'public/citizen-page', 'public/info-pages', 'public/info-pages/about'];
 
 it('requires the build token on every endpoint except health', function (string $path) {
     config(['site.build_token' => TEST_BUILD_TOKEN]);
@@ -87,6 +89,7 @@ it('requires the build token on every endpoint except health', function (string 
 it('covers every content route with the token check', function () {
     $open = collect(app('router')->getRoutes()->getRoutes())
         ->reject(fn ($r) => in_array(RequireBuildToken::class, $r->gatherMiddleware(), true))
+        ->reject(fn ($r) => $r->methods() === ['POST']) // the forms: browser-called, own gates
         ->map(fn ($r) => $r->uri())->values()->all();
 
     expect($open)->toBe(['api/v1/health', 'api/v1/{fallbackPlaceholder}']);
@@ -95,8 +98,8 @@ it('covers every content route with the token check', function () {
 it('fails closed: no token, or one shorter than 32 characters, opens nothing', function (?string $configured) {
     config(['site.build_token' => $configured]);
 
-    $this->withHeaders(['X-Build-Token' => (string) $configured])->getJson('/api/v1/site')->assertStatus(401);
-    $this->withHeaders(['X-Build-Token' => ''])->getJson('/api/v1/site')->assertStatus(401);
+    $this->withHeaders(['X-Build-Token' => (string) $configured])->getJson('/api/v1/public/settings')->assertStatus(401);
+    $this->withHeaders(['X-Build-Token' => ''])->getJson('/api/v1/public/settings')->assertStatus(401);
 })->with([
     'not set' => [null],
     'empty' => [''],
@@ -107,8 +110,8 @@ it('fails closed: no token, or one shorter than 32 characters, opens nothing', f
 it('never echoes the token, right or wrong', function () {
     config(['site.build_token' => TEST_BUILD_TOKEN]);
 
-    $wrong = $this->withHeaders(['X-Build-Token' => TEST_BUILD_TOKEN.'x'])->getJson('/api/v1/site');
-    $right = $this->withHeaders(['X-Build-Token' => TEST_BUILD_TOKEN])->getJson('/api/v1/site');
+    $wrong = $this->withHeaders(['X-Build-Token' => TEST_BUILD_TOKEN.'x'])->getJson('/api/v1/public/settings');
+    $right = $this->withHeaders(['X-Build-Token' => TEST_BUILD_TOKEN])->getJson('/api/v1/public/settings');
 
     expect($wrong->getContent().json_encode($wrong->headers->all()))->not->toContain(TEST_BUILD_TOKEN)
         ->and($right->getContent().json_encode($right->headers->all()))->not->toContain(TEST_BUILD_TOKEN);
@@ -118,11 +121,11 @@ it('limits health checks, failed token attempts and unknown paths per IP, all to
     config(['site.build_token' => TEST_BUILD_TOKEN, 'site.untrusted_per_minute' => 3]);
 
     $this->getJson('/api/v1/health')->assertOk();
-    $this->withHeaders(['X-Build-Token' => 'guess-1'])->getJson('/api/v1/content')->assertStatus(401);
+    $this->withHeaders(['X-Build-Token' => 'guess-1'])->getJson('/api/v1/public/content')->assertStatus(401);
     $this->flushHeaders()->getJson('/api/v1/nothing-here')->assertStatus(401);
 
     $this->getJson('/api/v1/health')->assertStatus(429)->assertJson(['code' => 'RATE_LIMITED']);
-    $this->withHeaders(['X-Build-Token' => 'guess-2'])->getJson('/api/v1/content')->assertStatus(429);
+    $this->withHeaders(['X-Build-Token' => 'guess-2'])->getJson('/api/v1/public/content')->assertStatus(429);
 });
 
 it('never limits the build, even from an IP someone else is flooding', function () {
@@ -130,13 +133,13 @@ it('never limits the build, even from an IP someone else is flooding', function 
 
     // Someone on the same (shared) IP burns the untrusted limit with guesses…
     foreach (range(1, 5) as $i) {
-        $this->withHeaders(['X-Build-Token' => "guess-{$i}"])->getJson('/api/v1/site');
+        $this->withHeaders(['X-Build-Token' => "guess-{$i}"])->getJson('/api/v1/public/settings');
     }
-    $this->withHeaders(['X-Build-Token' => 'guess-6'])->getJson('/api/v1/site')->assertStatus(429);
+    $this->withHeaders(['X-Build-Token' => 'guess-6'])->getJson('/api/v1/public/settings')->assertStatus(429);
 
     // …the build still gets everything it asks for.
     foreach (range(1, 20) as $i) {
-        $this->withHeaders(['X-Build-Token' => TEST_BUILD_TOKEN])->getJson('/api/v1/site')->assertOk();
+        $this->withHeaders(['X-Build-Token' => TEST_BUILD_TOKEN])->getJson('/api/v1/public/settings')->assertOk();
     }
 });
 
@@ -147,7 +150,7 @@ it('documents exactly the routes that exist in docs/openapi.yaml', function () {
     $routes = collect(app('router')->getRoutes()->getRoutes())
         ->map(fn ($r) => '/'.preg_replace('#^api/v1/#', '', $r->uri()))
         ->reject(fn ($u) => $u === '/{fallbackPlaceholder}')
-        ->flatMap(fn ($u) => $u === '/{name}' ? ['/albums', '/downloads'] : [$u])
+        ->flatMap(fn ($u) => $u === '/public/{name}' ? ['/public/albums', '/public/downloads'] : [$u])
         ->sort()->values()->all();
 
     expect($documented)->toBe($routes);

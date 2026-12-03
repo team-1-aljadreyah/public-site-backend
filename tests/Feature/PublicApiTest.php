@@ -93,7 +93,7 @@ beforeEach(function () {
 afterEach(fn () => Carbon::setTestNow());
 
 it('lists only visible content, newest first, with one stable slug each', function () {
-    $items = $this->getJson('/api/v1/content')->assertOk()->json('items');
+    $items = $this->getJson('/api/v1/public/content')->assertOk()->json('items');
 
     expect(array_column($items, 'id'))->toBe(['c_news1', 'c_visit', 'c_dec', 'c_ann', 'c_stmt', 'c_stmt2'])
         ->and(array_column($items, 'slug'))->toBe(['periodic-meeting', 'c-visit', 'c-dec', 'c-ann', 'c-stmt', 'c-stmt2'])
@@ -101,14 +101,14 @@ it('lists only visible content, newest first, with one stable slug each', functi
 });
 
 it('filters by CMS type and rejects unknown types with the error shape', function () {
-    expect(array_column($this->getJson('/api/v1/content?type=statement')->json('items'), 'id'))->toBe(['c_stmt', 'c_stmt2']);
+    expect(array_column($this->getJson('/api/v1/public/content?type=statement')->json('items'), 'id'))->toBe(['c_stmt', 'c_stmt2']);
 
-    $this->getJson('/api/v1/content?type=statements')->assertStatus(422)
+    $this->getJson('/api/v1/public/content?type=statements')->assertStatus(422)
         ->assertExactJson(['message' => 'Validation failed.', 'code' => 'VALIDATION', 'errors' => ['type' => 'The selected type is invalid.']]);
 });
 
 it('returns all four languages, null where a translation is not approved', function () {
-    $item = collect($this->getJson('/api/v1/content')->json('items'))->firstWhere('id', 'c_news1');
+    $item = collect($this->getJson('/api/v1/public/content')->json('items'))->firstWhere('id', 'c_news1');
 
     expect(array_map(fn ($t) => $t['title'] ?? null, $item['texts']))->toBe(['ar' => 'خبر تجريبي', 'en' => 'Periodic meeting', 'ku' => null, 'syr' => null])
         ->and($item['texts']['ar']['summary'])->toBe('ملخص')
@@ -121,7 +121,7 @@ it('returns all four languages, null where a translation is not approved', funct
 });
 
 it('normalises per-type fields from the free-form CMS data', function () {
-    $byId = collect($this->getJson('/api/v1/content')->json('items'))->keyBy('id');
+    $byId = collect($this->getJson('/api/v1/public/content')->json('items'))->keyBy('id');
 
     expect($byId['c_visit']['fields'])->toBe([
         'place' => ['ar' => 'بغداد', 'en' => null, 'ku' => null, 'syr' => null],
@@ -134,10 +134,10 @@ it('normalises per-type fields from the free-form CMS data', function () {
 });
 
 it('returns one item by slug with body, SEO, approved people only and its video', function () {
-    $item = $this->getJson('/api/v1/content/periodic-meeting')->assertOk()->json();
+    $item = $this->getJson('/api/v1/public/content/periodic-meeting')->assertOk()->json();
 
-    expect($item['texts']['ar']['body']['content'][0]['content'][0]['text'])->toBe('نص')
-        ->and($item['texts']['en']['body'])->toBeArray()
+    expect($item['texts']['ar']['body'])->toBe('<p>نص</p>')
+        ->and($item['texts']['en']['body'])->toBeString()
         ->and($item['texts']['ku'])->toBeNull()
         ->and($item['texts']['ar']['seo'])->toBe(['slug' => 'periodic-meeting', 'title' => 'عنوان SEO', 'description' => ''])
         ->and($item['texts']['en']['seo']['title'])->toBe('')
@@ -146,7 +146,7 @@ it('returns one item by slug with body, SEO, approved people only and its video'
         ->and($item)->not->toHaveKeys(['status', 'author', 'translations', 'comments'])
         ->and($item['video'])->toBeNull();
 
-    $stmt = $this->getJson('/api/v1/content/c-stmt')->assertOk()->json();
+    $stmt = $this->getJson('/api/v1/public/content/c-stmt')->assertOk()->json();
     expect($stmt['video']['platform'])->toBe('rumble')
         ->and($stmt['video']['rumbleId'])->toBe('vabc12')
         ->and($stmt['video']['url'])->toBe('https://rumble.com/vabc12-x.html')
@@ -157,33 +157,33 @@ it('returns one item by slug with body, SEO, approved people only and its video'
         ])
         ->and($stmt['video']['captions']['en'])->toBeNull();
 
-    expect($this->getJson('/api/v1/content/c-stmt2')->json('video'))->toBeNull();
+    expect($this->getJson('/api/v1/public/content/c-stmt2')->json('video'))->toBeNull();
 });
 
 it('answers 404 for drafts, scheduled items and unknown slugs', function (string $slug) {
-    $this->getJson("/api/v1/content/{$slug}")->assertNotFound()->assertJson(['code' => 'NOT_FOUND']);
+    $this->getJson("/api/v1/public/content/{$slug}")->assertNotFound()->assertJson(['code' => 'NOT_FOUND']);
 })->with(['c-draft', 'c-future', 'nothing-here']);
 
 it('gives a colliding slug a suffix on the newer item only', function () {
     cmsContent('c_other_9zz001', $this->now, ['type' => 'activity', 'publish_at' => ts($this->now->copy()->subHour())]);
     cms()->table('content_translations')->where('content_id', 'c_other_9zz001')->update(['seo_slug' => 'periodic-meeting']);
 
-    $slugs = collect($this->getJson('/api/v1/content')->json('items'))->pluck('slug', 'id');
+    $slugs = collect($this->getJson('/api/v1/public/content')->json('items'))->pluck('slug', 'id');
 
     expect($slugs['c_news1'])->toBe('periodic-meeting')
         ->and($slugs['c_other_9zz001'])->toBe('periodic-meeting-9zz001');
 });
 
-it('lists ready videos with the content they belong to', function () {
-    $videos = $this->getJson('/api/v1/videos')->assertOk()->json('videos');
+it('lists only videos not attached to an item (an attached one comes with its item)', function () {
+    expect($this->getJson('/api/v1/public/videos')->assertOk()->json('videos'))->toBe([]);
 
-    expect($videos)->toHaveCount(1)
-        ->and($videos[0])->toMatchArray(['id' => 'm_vid', 'contentSlug' => 'c-stmt', 'type' => 'statement', 'platform' => 'rumble'])
-        ->and($videos[0]['transcript'])->toBe(['ar' => 'نص الكلمة', 'en' => null, 'ku' => null, 'syr' => null]);
+    $video = $this->getJson('/api/v1/public/content/c-stmt')->assertOk()->json('video');
+    expect($video)->toMatchArray(['id' => 'm_vid', 'platform' => 'rumble'])
+        ->and($video['transcript'])->toBe(['ar' => 'نص الكلمة', 'en' => null, 'ku' => null, 'syr' => null]);
 });
 
 it('shows people from the approved snapshot only, without email', function () {
-    $people = $this->getJson('/api/v1/people')->assertOk()->json('people');
+    $people = $this->getJson('/api/v1/public/people')->assertOk()->json('people');
 
     expect($people)->toHaveCount(1)
         ->and($people[0])->toMatchArray(['id' => 'p_ok', 'code' => 'P-AAA', 'kind' => 'minister', 'active' => true, 'website' => null])
@@ -211,7 +211,7 @@ it('returns live committees with only visible linked news', function () {
         ['version_id' => $live, 'content_id' => 'c_draft', 'sort_order' => 1],
     ]);
 
-    $committees = $this->getJson('/api/v1/committees')->assertOk()->json('committees');
+    $committees = $this->getJson('/api/v1/public/committees')->assertOk()->json('committees');
 
     expect($committees)->toHaveCount(1)
         ->and($committees[0])->toMatchArray(['id' => 'cm_1', 'slug' => 'projects', 'status' => 'active', 'formed' => '2026-02-01', 'news' => ['periodic-meeting']])
@@ -244,7 +244,7 @@ it('resolves the live homepage: windows, picks, fill by type and category, and l
             'payload_json' => '{"id":"l2","label":{"ar":"خبر"},"target":{"kind":"content","id":"c_draft"}}'],
     ]);
 
-    $blocks = collect($this->getJson('/api/v1/homepage')->assertOk()->json('blocks'))->keyBy('id');
+    $blocks = collect($this->getJson('/api/v1/public/homepage')->assertOk()->json('blocks'))->keyBy('id');
 
     expect($blocks->keys()->all())->toBe(['b1', 'b4', 'b3', 'b2'])   // b5 starts tomorrow, b8 disabled
         ->and($blocks['b1']['slides'])->toBe([['slug' => 'c-visit', 'art' => 'river', 'image' => null]])
@@ -268,7 +268,8 @@ it('builds the site bundle: settings, SEO, redirects, live menus with resolved l
         ['menu_key' => 'main', 'version_type' => 'draft', 'snapshot_json' => '[{"id":"x","label":{"ar":"DRAFT"},"target":{"kind":"section","section":"news"}}]'],
     ]);
 
-    $site = $this->getJson('/api/v1/site')->assertOk()->json();
+    $site = $this->getJson('/api/v1/public/settings')->assertOk()->json();
+    $menus = $this->getJson('/api/v1/public/menus')->assertOk()->json('menus');
 
     // Settings/SEO/redirects come from the CMS (tests/Feature/CmsV2Test.php); empty CMS = defaults.
     expect($site['maintenance'])->toBe(['enabled' => false, 'message' => null, 'until' => null])
@@ -277,21 +278,22 @@ it('builds the site bundle: settings, SEO, redirects, live menus with resolved l
         ->and($site['redirects'])->toBe([])
         ->and($site['social'])->toBe([])
         ->and($site)->not->toHaveKey('channels')
-        ->and($site['menus']['main'][0])->toMatchArray(['id' => 'm1', 'kind' => 'section', 'href' => '/'])
-        ->and($site['menus']['main'][1])->toMatchArray(['href' => '/news/periodic-meeting', 'contentSlug' => 'periodic-meeting'])
-        ->and(array_column($site['menus']['main'][1]['children'], 'id'))->toBe(['m4'])
-        ->and($site['menus']['footer'])->toBe([])
+        ->and($site)->not->toHaveKey('menus')
+        ->and($menus['main'][0])->toMatchArray(['id' => 'm1', 'kind' => 'section', 'href' => '/'])
+        ->and($menus['main'][1])->toMatchArray(['href' => '/news/periodic-meeting', 'contentSlug' => 'periodic-meeting'])
+        ->and(array_column($menus['main'][1]['children'], 'id'))->toBe(['m4'])
+        ->and($menus['footer'])->toBe([])
         ->and(array_column($site['categories'], 'id'))->toBe(['cat_media', 'cat_news', 'cat_sub']) // top level first, then sub-categories
         ->and($site['categories'][0]['name'])->toBe(['ar' => 'الإعلام', 'en' => 'Media', 'ku' => null, 'syr' => null])
         ->and($site['tags'][0])->toBe(['id' => 'tag_a', 'name' => ['ar' => 'وسم', 'en' => 'Tag', 'ku' => null, 'syr' => null], 'slug' => ['ar' => 'وسم', 'en' => 'tag', 'ku' => null, 'syr' => null]])
-        ->and(json_encode($site))->not->toContain('DRAFT');
+        ->and(json_encode([$site, $menus]))->not->toContain('DRAFT');
 });
 
 it('serves the content files, and 404s for unknown pages', function () {
-    $this->getJson('/api/v1/albums')->assertOk()->assertExactJson(['albums' => []]);
-    $this->getJson('/api/v1/downloads')->assertOk()->assertJsonStructure(['categories', 'topics', 'files']);
-    $this->getJson('/api/v1/programme')->assertOk()->assertExactJson(['files' => []]);
-    $this->getJson('/api/v1/pages')->assertOk()->assertExactJson(['pages' => []]);
-    $this->getJson('/api/v1/pages/about')->assertNotFound()->assertJson(['code' => 'NOT_FOUND']);
-    $this->getJson('/api/v1/pages/..%2Fsettings')->assertNotFound();
+    $this->getJson('/api/v1/public/albums')->assertOk()->assertExactJson(['albums' => []]);
+    $this->getJson('/api/v1/public/downloads')->assertOk()->assertJsonStructure(['categories', 'topics', 'files']);
+    $this->getJson('/api/v1/public/programme')->assertOk()->assertExactJson(['files' => []]);
+    $this->getJson('/api/v1/public/info-pages')->assertOk()->assertExactJson(['pages' => []]);
+    $this->getJson('/api/v1/public/info-pages/about')->assertNotFound()->assertJson(['code' => 'NOT_FOUND']);
+    $this->getJson('/api/v1/public/info-pages/..%2Fsettings')->assertNotFound();
 });

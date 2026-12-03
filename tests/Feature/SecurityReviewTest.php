@@ -49,21 +49,12 @@ it('F1: strips every unsafe node, mark, attribute and link from rich text', func
     cmsContent('c_evil', $now);
     cms()->table('content_translations')->where('content_id', 'c_evil')->update(['seo_slug' => 'evil', 'body_json' => hostileDoc()]);
 
-    $body = asBuild($this)->getJson('/api/v1/content/evil')->assertOk()->json('texts.ar.body');
-    $json = json_encode($body);
+    $body = asBuild($this)->getJson('/api/v1/public/content/evil')->assertOk()->json('texts.ar.body');
 
-    expect($json)->not->toContain('javascript:')->not->toContain('//evil')->not->toContain('evil.example')
-        ->not->toContain('iframe')->not->toContain('script')->not->toContain('onclick')->not->toContain('onerror')
-        ->not->toContain('data:')->not->toContain('"style"')->not->toContain('"html"');
-
-    $paragraph = $body['content'][0];
-    expect($paragraph['attrs'])->toBe(['textAlign' => 'center'])
-        ->and(array_column($paragraph['content'], 'text'))->toBe(['safe', 'proto', 'back', 'ok', 'mail', 'userinfo']) // text kept
-        ->and($paragraph['content'][3]['marks'])->toBe([['type' => 'link', 'attrs' => ['href' => '/news/x']]])
-        ->and($paragraph['content'][4]['marks'])->toBe([['type' => 'link', 'attrs' => ['href' => 'mailto:press@example.gov.iq']]])
-        ->and(array_column($body['content'], 'type'))->toBe(['paragraph', 'image', 'heading'])
-        ->and($body['content'][1]['attrs'])->toBe(['src' => 'https://media.example.gov.iq/a.webp', 'alt' => 'صورة'])
-        ->and($body['content'][2]['attrs'])->toBe(['level' => 2]);
+    // Text kept, unsafe links unlinked (mailto: too: bodies link https:// and site paths only),
+    // unknown nodes/marks/attributes gone, h1 → h2.
+    expect($body)->toBe('<p class="align-center">safeprotoback<a href="/news/x">ok</a>mailuserinfo</p>'
+        .'<img src="https://media.example.gov.iq/a.webp" alt="صورة" loading="lazy" decoding="async"><h2>h</h2>');
     Carbon::setTestNow();
 });
 
@@ -96,7 +87,7 @@ it('F1: menus keep only known sections, https links and real platforms', functio
         ['id' => 'g', 'label' => ['ar' => 'x'], 'target' => ['kind' => 'category', 'id' => 'javascript:alert(1)']],
     ])]);
 
-    $main = asBuild($this)->getJson('/api/v1/site')->assertOk()->json('menus.main');
+    $main = asBuild($this)->getJson('/api/v1/public/menus')->assertOk()->json('menus.main');
 
     expect(array_column($main, 'id'))->toBe(['a', 'f'])
         ->and($main[1])->not->toHaveKey('platform');
@@ -108,7 +99,7 @@ it('F1: people get only a placeholder-name portrait and an https website', funct
         'name' => ['ar' => 'اسم'], 'portrait' => 'javascript:alert(1)', 'website' => 'javascript:alert(1)//https://',
     ])]);
 
-    $person = asBuild($this)->getJson('/api/v1/people')->assertOk()->json('people.0');
+    $person = asBuild($this)->getJson('/api/v1/public/people')->assertOk()->json('people.0');
 
     expect($person['portrait'])->toBeNull()->and($person['website'])->toBeNull();
 });
@@ -144,7 +135,7 @@ it('F2: CMS redirects can never point off-site, whatever the CMS accepted', func
         ['id' => 'r_bad', 'from_path' => $from, 'to_path' => $to, 'code' => $code],
     ]);
 
-    $redirects = asBuild($this)->getJson('/api/v1/site')->assertOk()->json('redirects');
+    $redirects = asBuild($this)->getJson('/api/v1/public/settings')->assertOk()->json('redirects');
 
     expect($redirects)->toBe([['from' => '/media', 'to' => '/photos', 'status' => 301]]);
 })->with([
@@ -162,7 +153,7 @@ it('F2: an invalid content file is refused when served, so the build fails inste
     $dir = contentCopy();
     File::put("{$dir}/settings.json", json_encode(['staffEmailUrl' => '//evil.example']));
 
-    $response = asBuild($this)->getJson('/api/v1/site');
+    $response = asBuild($this)->getJson('/api/v1/public/settings');
 
     $response->assertStatus(500)->assertExactJson(['message' => 'Server error.', 'code' => 'SERVER_ERROR']);
     expect($response->getContent())->not->toContain('evil');
@@ -175,7 +166,7 @@ it('F2: page bodies must be Tiptap documents and are sanitised when served', fun
 
     File::delete("{$dir}/pages/bad.json");
     File::put("{$dir}/pages/about.json", json_encode(['title' => ['ar' => 'عن المكتب'], 'body' => ['ar' => json_decode(hostileDoc(), true)]]));
-    $page = asBuild($this)->getJson('/api/v1/pages/about')->assertOk()->json();
+    $page = asBuild($this)->getJson('/api/v1/public/info-pages/about')->assertOk()->json();
 
     expect(json_encode($page))->not->toContain('javascript:')->not->toContain('iframe')->not->toContain('onerror')
         ->and($page['body']['en'])->toBeNull();
@@ -265,7 +256,7 @@ it('F4: errors never show traces, paths, SQL or versions', function () {
     config(['database.connections.cms.database' => '/nonexistent/dir/db.sqlite']);
     DB::purge('cms');
 
-    $response = asBuild($this)->getJson('/api/v1/content');
+    $response = asBuild($this)->getJson('/api/v1/public/content');
 
     $response->assertStatus(500)->assertExactJson(['message' => 'Server error.', 'code' => 'SERVER_ERROR']);
     expect($response->getContent())->not->toContain('nonexistent')->not->toContain('SQLSTATE')->not->toContain('.php');
@@ -288,7 +279,7 @@ it('F6: lists are paged (200 per page) and a page loads only its own items', fun
         cmsContent(sprintf('c_%03d', $i), $now, ['publish_at' => ts($now->copy()->subMinutes($i))]);
     }
 
-    $first = asBuild($this)->getJson('/api/v1/content')->assertOk();
+    $first = asBuild($this)->getJson('/api/v1/public/content')->assertOk();
     expect($first->json('items'))->toHaveCount(200)
         ->and($first->json())->toMatchArray(['page' => 1, 'perPage' => 200, 'total' => 205, 'pages' => 2]);
 
@@ -296,10 +287,10 @@ it('F6: lists are paged (200 per page) and a page loads only its own items', fun
     DB::connection('cms')->listen(function ($q) use (&$bodies) {
         $bodies += (int) str_contains($q->sql, 'body_json');
     });
-    $second = $this->getJson('/api/v1/content?page=2')->assertOk();
+    $second = $this->getJson('/api/v1/public/content?page=2')->assertOk();
     expect($second->json('items'))->toHaveCount(5)->and($bodies)->toBe(0); // lists never load bodies
 
-    $this->getJson('/api/v1/content?page=3')->assertStatus(422)->assertJson(['errors' => ['page' => 'range']]);
+    $this->getJson('/api/v1/public/content?page=3')->assertStatus(422)->assertJson(['errors' => ['page' => 'range']]);
     Carbon::setTestNow();
 });
 
@@ -311,7 +302,7 @@ it('F6: a detail page loads one body, not the whole archive', function () {
     }
 
     DB::connection('cms')->enableQueryLog();
-    asBuild($this)->getJson('/api/v1/content/c-015')->assertOk();
+    asBuild($this)->getJson('/api/v1/public/content/c-015')->assertOk();
     $withBody = collect(DB::connection('cms')->getQueryLog())->filter(fn ($q) => str_contains($q['query'], 'body_json'));
 
     // Two body queries (Arabic + approved translations), each for this one item only.
@@ -323,7 +314,7 @@ it('F6: a detail page loads one body, not the whole archive', function () {
 // ---------------------------------------------------------------- F7: parameters
 
 it('F7: array, junk and unknown query parameters are a 422, never a 500', function (string $query, string $field) {
-    asBuild($this)->getJson("/api/v1/content?{$query}")->assertStatus(422)
+    asBuild($this)->getJson("/api/v1/public/content?{$query}")->assertStatus(422)
         ->assertJson(['code' => 'VALIDATION'])->assertJsonStructure(['errors' => [$field]]);
 })->with([
     'array type' => ['type[]=news', 'type'],
@@ -335,13 +326,13 @@ it('F7: array, junk and unknown query parameters are a 422, never a 500', functi
 ]);
 
 it('F7: slugs and page keys only match their pattern (no traversal, no injection)', function (string $path) {
-    asBuild($this)->getJson("/api/v1/{$path}")->assertNotFound();
+    asBuild($this)->getJson("/api/v1/public/{$path}")->assertNotFound();
 })->with([
     "content/x'%20or%201=1",
     'content/..%2F..%2F.env',
     'content/UPPER',
-    'pages/..%2Fsettings',
-    'pages/%2e%2e',
+    'info-pages/..%2Fsettings',
+    'info-pages/%2e%2e',
 ]);
 
 // ---------------------------------------------------------------- F8: rebuild watcher
@@ -387,8 +378,8 @@ it('F9: security headers on every answer, errors included, and no version header
         ->and($response->headers->has('Access-Control-Allow-Origin'))->toBeFalse();
 })->with([
     'health' => ['GET', '/api/v1/health', 200],
-    '401' => ['GET', '/api/v1/site', 401],
-    '405' => ['DELETE', '/api/v1/site', 405],
+    '401' => ['GET', '/api/v1/public/settings', 401],
+    '405' => ['DELETE', '/api/v1/public/settings', 405],
     'outside the API' => ['GET', '/', 404],
 ]);
 
@@ -397,7 +388,7 @@ it('F9: security headers on every answer, errors included, and no version header
 it('F10: a long but low-variety token is ignored (fails closed)', function (string $weak) {
     config(['site.build_token' => $weak]);
 
-    $this->withHeaders(['X-Build-Token' => $weak])->getJson('/api/v1/site')->assertStatus(401);
+    $this->withHeaders(['X-Build-Token' => $weak])->getJson('/api/v1/public/settings')->assertStatus(401);
 })->with([
     'one character' => [str_repeat('a', 64)],
     'two characters' => [str_repeat('ab', 32)],
