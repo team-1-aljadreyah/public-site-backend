@@ -128,7 +128,13 @@ MYSQL_IT_HOST=127.0.0.1 MYSQL_IT_PORT=33068 MYSQL_IT_PASSWORD=root-local-only ph
       FROM `cms_government`.`media_assets`
       WHERE `visibility` = 'public' AND `kind` <> 'video' AND `object_key` IS NOT NULL AND `object_key` LIKE 'public/%';
       ```
-- [ ] Set `CLOUDFLARE_PAGES_DEPLOY_HOOK`, add the cron line below, run `php artisan site:watch-changes` once (`initialized`).
+- [ ] Set `CLOUDFLARE_PAGES_DEPLOY_HOOK` (the URL Cloudflare shows when the hook is created; only
+      `https://api.cloudflare.com/client/v4/pages/webhooks/deploy_hooks/<id>` is accepted, anything else is
+      never called and `site:watch-changes` warns), `php artisan config:clear`, add the cron line below
+      (Windows: a Task Scheduler job running `php artisan schedule:run` every minute), run
+      `php artisan site:watch-changes` once (`initialized`). Keep the hook URL private (anyone with it can
+      start builds); if it leaks, delete it in Cloudflare and create a new one. Only this backend should
+      call it: if the CMS calls it too, one change can start two builds.
 - [ ] Point the API subdomain's document root at `public/`; keep `.env`, `storage/`, `vendor/` outside `public_html`.
       (If the whole project does end up in the web root, the root `.htaccess` sends everything to
       `public/` and denies the rest: `tests/apache/check.sh` proves both layouts. Don't rely on it.)

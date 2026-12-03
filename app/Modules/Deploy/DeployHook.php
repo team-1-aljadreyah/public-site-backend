@@ -13,21 +13,38 @@ use Throwable;
  */
 final class DeployHook
 {
+    /** Only a real Cloudflare Pages deploy hook is ever called (never a placeholder or another host). */
+    public const URL_PATTERN = '#^https://api\.cloudflare\.com/client/v4/pages/webhooks/deploy_hooks/[A-Za-z0-9-]{8,100}$#';
+
     public function configured(): bool
     {
-        return trim((string) config('site.deploy.hook_url', '')) !== '';
+        return self::valid(trim((string) config('site.deploy.hook_url', '')));
+    }
+
+    /** Set, but not a Cloudflare deploy hook address (a placeholder, a typo, another host). */
+    public function misconfigured(): bool
+    {
+        $url = trim((string) config('site.deploy.hook_url', ''));
+
+        return $url !== '' && ! self::valid($url);
+    }
+
+    public static function valid(string $url): bool
+    {
+        return preg_match(self::URL_PATTERN, $url) === 1;
     }
 
     /** @return array{ok: bool, error: ?string} */
     public function send(): array
     {
         $url = trim((string) config('site.deploy.hook_url', ''));
-        if ($url === '') {
+        if (! self::valid($url)) {
             return ['ok' => false, 'error' => 'Deploy hook is not configured.'];
         }
 
         try {
-            $response = Http::timeout((int) config('site.deploy.timeout_seconds', 10))->post($url);
+            $response = Http::timeout((int) config('site.deploy.timeout_seconds', 10))
+                ->withOptions(['allow_redirects' => false])->post($url);
         } catch (Throwable $e) {
             return ['ok' => false, 'error' => 'Deploy hook request failed ('.class_basename($e).').'];
         }

@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Deploy\DeployHook;
 use App\Modules\Deploy\DeployState;
 use App\Modules\Deploy\RebuildWatcher as W;
 use Illuminate\Support\Carbon;
@@ -161,4 +162,31 @@ it('can be forced from the command line', function () {
         ->expectsOutput('Rebuild watcher: sent')
         ->assertSuccessful();
     Http::assertSentCount(1);
+});
+
+// Sample ids only; never a real hook.
+const FAKE_HOOK_ID = '00000000-1111-2222-3333-444444444444';
+
+it('calls only a real Cloudflare Pages deploy hook; a placeholder or another host is never called', function (string $url) {
+    config(['site.deploy.hook_url' => $url]);
+    Http::fake();
+
+    $this->artisan('site:watch-changes')->assertSuccessful();
+    cmsContent('c_new', $this->now);
+    $this->artisan('site:watch-changes', ['--force' => true])
+        ->expectsOutputToContain('is not a Cloudflare Pages deploy hook URL')
+        ->doesntExpectOutputToContain($url)
+        ->assertSuccessful();
+
+    Http::assertNothingSent();
+})->with([
+    'placeholder' => '<PUT_CLOUDFLARE_PAGES_DEPLOY_HOOK_HERE>',
+    'http' => 'http://api.cloudflare.com/client/v4/pages/webhooks/deploy_hooks/'.FAKE_HOOK_ID,
+    'other host' => 'https://api.cloudflare.com.evil.example/client/v4/pages/webhooks/deploy_hooks/'.FAKE_HOOK_ID,
+    'other path' => 'https://api.cloudflare.com/client/v4/accounts/x/pages/projects/y/deployments',
+    'query added' => 'https://api.cloudflare.com/client/v4/pages/webhooks/deploy_hooks/'.FAKE_HOOK_ID.'?x=1',
+]);
+
+it('accepts the deploy hook URL in the form Cloudflare gives it', function () {
+    expect(DeployHook::valid('https://api.cloudflare.com/client/v4/pages/webhooks/deploy_hooks/'.FAKE_HOOK_ID))->toBeTrue();
 });
