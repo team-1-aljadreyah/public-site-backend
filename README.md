@@ -115,7 +115,7 @@ MYSQL_IT_HOST=127.0.0.1 MYSQL_IT_PORT=33068 MYSQL_IT_PASSWORD=root-local-only ph
       (v1 original, v2 = 2026-12-01 upgrade, v3 = the live CMS with albums, video length/platform, image
       sizes and the media view) and lists any feature that is off.
 - [ ] **Public media** (both setups create the `public_site_media` view): set `SITE_MEDIA_BASE_URL` to
-      the CMS's public media address (its `AWS_URL`, `https://…`, no trailing path). Without it every
+      the CMS's public media address (its `AWS_URL`; today `https://storage.ama8.uk`, no trailing path). Without it every
       media library picture or file comes back `null`. The view has only public, non-video files whose
       key starts with `public/`; their size comes from `w`/`h` (fallback: `dims`, e.g. `2048x1376`):
 

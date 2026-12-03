@@ -211,7 +211,7 @@ type ContentItem = {
   photos: Image[];                 // the album after the cover, in order (CMS C100): public pictures only, at most 30
   texts: Record<Lang, Texts | null>;   // ar always; others null when not public
   fields: Fields;                  // per type, below
-  files: { name: string; kind: string | null; size: string | null; url: string | null }[];   // url: public https, null while the CMS stores no link
+  files: { name: string; kind: string | null; size: string | null; url: string | null }[];   // url: public https only; null for a private file or none
   video: Video | null;             // §3.3
   people: { personId: string; role: "participant" | "speaker" | "mentioned" }[];   // → /public/people, approved only
 };
@@ -226,8 +226,9 @@ type Fields =
 ```
 
 `?type=` takes a `CmsType`; `?page=` a page number. Anything else: `422`. A decision's attached file is
-`files[0]` (name, size, and `url`: the public file once the CMS stores its media id in `files_json`;
-`null` until then. Never the CMS's logged-in download path).
+`files[0]` (name, size, `url`). The CMS stores `url` as `https://<storage>/public/…` for a public file
+and as its logged-in `/api/v1/media/{id}/download` path for a private one: only `https://` addresses are
+returned, so a private file's `url` is `null` (show the name without a link).
 
 ### 3.2 `GET /public/content/{slug}` → `ContentItem` with `texts[lang].body`
 
@@ -251,15 +252,17 @@ type Video = {
 ```
 
 - **Rumble**: only when the CMS has verified the embed address. Build the player only from `rumbleId`.
-- **Facebook** (spec §4, CMS C101): only videos of the office's own page, stored as
-  `https://www.facebook.com/<office page>/videos/<digits>`. Reel links
-  (`https://www.facebook.com/reel/<digits>`) and `https://www.facebook.com/watch/?v=<digits>` are
-  returned only if the backend allows them (`SITE_FACEBOOK_REELS`, off by default), because neither
-  address says which page it belongs to. Everything else (other pages, `fb.watch`, `m.`/`web.` hosts,
-  `/share/v|r/…` links, other query strings) is refused: `fb.watch` and share links are redirects to
-  content we can't check. The CMS accepts all of these (§7), so a video it shows may be missing here.
+- **Facebook** (spec §4, CMS C101): only videos of the office's own page (`SITE_FACEBOOK_PAGES`):
+  `https://www.facebook.com/<office page>/videos/<digits>`, also as the CMS stores it with a title
+  segment (`/videos/<title>/<digits>`), tracking query strings or an `m.`/`web.` host; `url` is always
+  returned clean as `https://www.facebook.com/<page>/videos/<digits>`. Reel links (`/reel/<digits>`)
+  and `/watch/?v=<digits>` are returned only if the backend allows them (`SITE_FACEBOOK_REELS`, off by
+  default), because neither address says which page it belongs to. `fb.watch/…` and `/share/v|r/…`
+  links are refused: they redirect to content whose page we can't check. The CMS accepts them (§7), so
+  such a video is missing here until the editor saves the full `/<page>/videos/<id>` link.
   The site builds Facebook's player itself, after a click, from `url`.
-- The CMS's `platform` only picks which rule applies; the address itself is always checked.
+- The CMS's `platform` (default `rumble`, so older Facebook videos may carry it) only decides which
+  check runs first; every address is checked by its own rules and a mislabelled one is still served.
 - YouTube is never returned.
 
 ### 3.4 `GET /public/settings` and `GET /public/menus`
@@ -439,15 +442,13 @@ file field `files[]` (repeated); a field named `files` keeps only the last file.
 
 1. **Media library pictures**: the `public_site_media` view and `SITE_MEDIA_BASE_URL` are not on the live
    server yet (README, DevOps checklist). Until then media ids → `null`.
-2. **Facebook reels and `watch/?v=`**: off by default (owner not checkable from the address). The CMS
-   accepts `/reel/`, `/<page>/videos/`, `/watch/?v=`, `/share/v|r/` and `fb.watch`; this API serves only
-   the office page's `/videos/` links, plus reels and `watch/?v=` if the team switches
-   `SITE_FACEBOOK_REELS=true`. `fb.watch` and share links stay refused. `SITE_FACEBOOK_PAGES` lists the
-   office's page handle(s).
-3. **Live columns not in the `cms-backend` repo yet**: `content_items.photos_json` (C100),
-   `media_videos.length`/`platform` (C101) and `media_assets.w`/`h` exist on the live database but not
-   in the repo's migrations; their types are taken from the CMS owner's note. TikTok/Threads (C102), a
-   decision's `kind` and a media id per entry in `files_json` (for the file's public URL) are still not stored.
+2. **Facebook (team decision)**: reels and `watch/?v=` are off by default (their page can't be checked
+   from the address): DevOps sets `SITE_FACEBOOK_REELS=true` if the team accepts them. `fb.watch` and
+   `/share/v|r/` links stay refused: accepting them would mean trusting any Facebook video, not only the
+   office's. `SITE_FACEBOOK_PAGES` must list the office's page handle(s), or no Facebook video shows.
+3. **CMS columns**: `content_items.photos_json` (C100), `media_videos.platform`/`length` (C101) and
+   `media_assets.w`/`h` are in cms-backend's migration `2026_12_03_000001` and on the live database.
+   Still not stored: TikTok/Threads (C102) and a decision's `kind`.
 4. **Forms**: waiting for the CMS's intake endpoint ([intake-contract.md](intake-contract.md) is our
    draft; the CMS owner may define it), the shared HMAC key, the Turnstile keys and the IP allowlist.
 5. **Database engine**: built and tested on MySQL 8.0; the CMS owner reported MariaDB 10.11 on the live

@@ -13,8 +13,9 @@ namespace App\Modules\PublicApi\Support;
  *     https://www.facebook.com/reel/<digits>                      only with SITE_FACEBOOK_REELS=true:
  *     https://www.facebook.com/watch/?v=<digits>                  only with SITE_FACEBOOK_REELS=true:
  *       these don't name their page, so their owner can't be checked from the URL alone.
- *   Host exactly www.facebook.com, digits-only ids, no other query string. fb.watch, m./web. hosts,
- *   /share/… (redirects to content we can't see) and every look-alike are refused.
+ *   Host www.facebook.com (m./web. accepted, served as www), digits-only ids, query strings dropped.
+ *   fb.watch and /share/v|r/… (redirects to content whose page we can't see) and every look-alike
+ *   are refused: the team decides (docs/backend.md §7).
  * - YouTube and everything else: refused.
  */
 final class VideoLink
@@ -35,15 +36,21 @@ final class VideoLink
         ];
     }
 
-    /** @return array{platform: 'facebook', url: string}|null */
+    /**
+     * The office page's videos and (if allowed) reels, as the CMS stores them on www.facebook.com.
+     * Tracking query strings are dropped (the id is in the path); the page is always checked.
+     *
+     * @return array{platform: 'facebook', url: string}|null
+     */
     public static function facebook(?string $url): ?array
     {
-        if (! is_string($url) || ! preg_match('#^https://www\.facebook\.com/([^?\#\s]+?)/?$#', $url, $m)) {
+        if (! is_string($url) || ! preg_match('#^https://(?:www|m|web)\.facebook\.com/([^?\#\s]+?)/?(?:\?[^\#\s]*)?$#', $url, $m)) {
             return null;
         }
         $path = $m[1];
 
-        if (preg_match('#^([A-Za-z0-9.]{1,100})/videos/(\d{1,25})$#', $path, $v)) {
+        // /<page>/videos/<digits>, or /<page>/videos/<title>/<digits> (the CMS accepts both).
+        if (preg_match('#^([A-Za-z0-9.]{1,100})/videos/(?:[\w.-]{1,200}/)?(\d{1,25})$#', $path, $v)) {
             $pages = array_filter(array_map(
                 static fn (string $p): string => strtolower(trim($p)),
                 explode(',', (string) config('site.facebook_pages', ''))
@@ -70,7 +77,8 @@ final class VideoLink
      */
     public static function facebookAny(?string $url): ?array
     {
-        if (is_string($url) && preg_match('#^https://www\.facebook\.com/watch/?\?v=(\d{1,25})$#', $url, $m)) {
+        // /watch/?v=<digits>, other query parameters (tracking) dropped.
+        if (is_string($url) && preg_match('#^https://(?:www|m|web)\.facebook\.com/watch/?\?(?:[^\#\s]*&)?v=(\d{1,25})(?:&[^\#\s]*)?$#', $url, $m)) {
             return (bool) config('site.facebook_reels', false)
                 ? ['platform' => 'facebook', 'url' => "https://www.facebook.com/watch/?v={$m[1]}"]
                 : null;

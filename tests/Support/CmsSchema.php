@@ -272,7 +272,7 @@ final class CmsSchema
         $s->table('content_items', fn (Blueprint $t) => $t->json('photos_json')->nullable());
         $s->table('media_videos', function (Blueprint $t) {
             $t->string('length', 16)->nullable();
-            $t->string('platform', 16)->nullable(); // type and default not published yet: treated as a hint
+            $t->string('platform', 16)->default('rumble'); // cms-backend 2026_12_03 migration
         });
         $s->table('media_assets', function (Blueprint $t) {
             $t->unsignedInteger('w')->nullable();

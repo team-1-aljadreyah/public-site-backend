@@ -116,7 +116,7 @@ it('serves the share image and media-kit files from the library', function () {
         ->toBe([['name' => 'logo pack.zip', 'kind' => 'document', 'size' => '3 MB', 'url' => 'https://media.example.test/public/kit/logo-pack.zip']]);
 });
 
-it('serves the video length, and the CMS platform only chooses which link check applies', function () {
+it('serves the video length; the CMS platform label never hides a valid link or lets a bad one through', function () {
     v3Only($this);
     config(['site.facebook_pages' => 'officepage']);
     $video = function (string $id, string $platform, string $source, ?string $embed, ?string $length) {
@@ -127,12 +127,13 @@ it('serves the video length, and the CMS platform only chooses which link check 
     };
     $video('m_r', 'rumble', 'https://rumble.com/vab1-x.html', 'https://rumble.com/embed/vab1/', '12:05');
     $video('m_f', 'facebook', 'https://www.facebook.com/officepage/videos/123', null, '1:02:03');
-    $video('m_bad', 'rumble', 'https://www.facebook.com/officepage/videos/9', null, '<b>5</b>');
+    $video('m_old', 'rumble', 'https://www.facebook.com/officepage/videos/9', null, '<b>5</b>'); // saved before C101: default label
     $video('m_yt', 'facebook', 'https://www.youtube.com/watch?v=abc', null, '1:00');
 
     $videos = collect($this->getJson('/api/v1/public/videos')->json('videos'))->keyBy('id');
 
-    expect($videos->keys()->sort()->values()->all())->toBe(['m_f', 'm_r'])
+    expect($videos->keys()->sort()->values()->all())->toBe(['m_f', 'm_old', 'm_r'])
+        ->and($videos['m_old'])->toMatchArray(['platform' => 'facebook', 'length' => null])
         ->and($videos['m_r']['length'])->toBe('12:05')
         ->and($videos['m_f'])->toMatchArray(['platform' => 'facebook', 'length' => '1:02:03', 'url' => 'https://www.facebook.com/officepage/videos/123']);
 });
@@ -144,8 +145,10 @@ it('accepts facebook.com/watch/?v= only when reels are switched on, and never fb
 })->with([
     'watch, off' => ['https://www.facebook.com/watch/?v=123', false, null],
     'watch, on' => ['https://www.facebook.com/watch/?v=123', true, 'https://www.facebook.com/watch/?v=123'],
-    'watch, extra param' => ['https://www.facebook.com/watch/?v=123&x=1', true, null],
-    'watch, other host' => ['https://m.facebook.com/watch/?v=123', true, null],
+    'watch, tracking params dropped' => ['https://www.facebook.com/watch/?v=123&mibextid=x', true, 'https://www.facebook.com/watch/?v=123'],
+    'watch, v not first' => ['https://www.facebook.com/watch/?ref=share&v=123', true, 'https://www.facebook.com/watch/?v=123'],
+    'watch, non-digit v' => ['https://www.facebook.com/watch/?v=12a', true, null],
+    'watch, other host' => ['https://m.facebook.com.evil.example/watch/?v=123', true, null],
     'fb.watch' => ['https://fb.watch/abc/', true, null],
     'share v' => ['https://www.facebook.com/share/v/abc/', true, null],
     'share r' => ['https://www.facebook.com/share/r/abc/', true, null],
@@ -199,4 +202,22 @@ it('rebuilds the site when a public picture is replaced under the same id', func
     cms()->table('media_assets')->where('id', 'm_cover')->update(['object_key' => 'public/2026/new.jpg']);
 
     expect(app(ChangeFingerprint::class)->compute($this->now))->not->toBe($before);
+});
+
+it('serves attachment URLs as the CMS stores them: public https only, never the logged-in download path', function () {
+    cmsContent('c_dec', $this->now, ['type' => 'decision', 'files_json' => json_encode([
+        ['name' => 'قرار.pdf', 'kind' => 'pdf', 'size' => '240 KB', 'url' => 'https://storage.ama8.uk/public/2026/12/a.pdf'],
+        ['name' => 'private.pdf', 'kind' => 'pdf', 'size' => '1 MB', 'url' => '/api/v1/media/m_priv/download'],
+        ['name' => 'old.pdf', 'kind' => 'pdf', 'size' => '1 MB'],
+        ['name' => 'js.pdf', 'kind' => 'pdf', 'size' => '1 MB', 'url' => 'javascript:alert(1)'],
+        ['name' => 'http.pdf', 'kind' => 'pdf', 'size' => '1 MB', 'url' => 'http://storage.ama8.uk/public/x.pdf'],
+        ['name' => 'proto.pdf', 'kind' => 'pdf', 'size' => '1 MB', 'url' => '//evil.example/x.pdf'],
+    ])]);
+    cmsTranslation('c_dec', 'ar', $this->now, ['seo_slug' => 'decision']);
+
+    $files = $this->getJson('/api/v1/public/content/decision')->assertOk()->json('files');
+
+    expect(array_column($files, 'url'))->toBe(['https://storage.ama8.uk/public/2026/12/a.pdf', null, null, null, null, null])
+        ->and($files[0])->toBe(['name' => 'قرار.pdf', 'kind' => 'pdf', 'size' => '240 KB', 'url' => 'https://storage.ama8.uk/public/2026/12/a.pdf'])
+        ->and(json_encode($files))->not->toContain('/api/v1/media')->not->toContain('javascript')->not->toContain('evil');
 });

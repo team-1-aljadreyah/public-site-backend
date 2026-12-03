@@ -316,9 +316,10 @@ final class ContentRepository
     }
 
     /**
-     * Attached files. The CMS stores { name, kind, size } today; an entry with a media library id
-     * (`mediaId`, requested from the CMS) gets its public URL through the public-media view.
-     * Never the CMS's logged-in /media/{id}/download path.
+     * Attached files: the CMS stores { name, kind, size, url? }. `url` is an https:// address for a
+     * public file (https://<storage>/public/…) or the CMS's logged-in path /api/v1/media/{id}/download
+     * for a private one: only https:// URLs pass (Safe::httpsUrl), so a private file's link is null.
+     * A `mediaId` (if the CMS ever adds one) is resolved through the public-media view as a fallback.
      *
      * @return list<array{name: string, kind: ?string, size: ?string, url: ?string}>
      */
@@ -329,11 +330,12 @@ final class ContentRepository
         foreach (is_array($raw) ? array_slice($raw, 0, 50) : [] as $file) {
             if (is_array($file) && is_string($file['name'] ?? null) && trim($file['name']) !== '') {
                 $public = $media->file($file['mediaId'] ?? null);
+                $url = Safe::httpsUrl($file['url'] ?? null) ?? ($public['url'] ?? null);
                 $out[] = [
                     'name' => mb_substr(trim($file['name']), 0, 255),
                     'kind' => Safe::name($file['kind'] ?? null),
                     'size' => is_string($file['size'] ?? null) ? mb_substr($file['size'], 0, 32) : ($public['size'] ?? null),
-                    'url' => $public['url'] ?? null,
+                    'url' => $url,
                 ];
             }
         }

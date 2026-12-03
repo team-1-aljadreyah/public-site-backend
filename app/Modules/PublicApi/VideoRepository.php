@@ -70,14 +70,11 @@ final class VideoRepository
 
         $out = [];
         foreach ($rows as $row) {
-            // The CMS's platform (v3) only picks which rule applies; the link itself is always checked.
-            $platform = $row->platform ?? null;
-            $link = match (true) {
-                $platform === 'facebook' => VideoLink::facebookAny($row->source_url),
-                $platform === 'rumble' => $row->oembed_status === 'ready' ? VideoLink::rumble($row->embed_url, $row->source_url) : null,
-                default => ($row->oembed_status === 'ready' ? VideoLink::rumble($row->embed_url, $row->source_url) : null)
-                    ?? VideoLink::facebookAny($row->source_url),
-            };
+            // Every link is checked by its own rules. The CMS's `platform` (default 'rumble', so videos
+            // saved before C101 may be mislabelled) only decides which check runs first.
+            $rumble = fn (): ?array => $row->oembed_status === 'ready' ? VideoLink::rumble($row->embed_url, $row->source_url) : null;
+            $facebook = fn (): ?array => VideoLink::facebookAny($row->source_url);
+            $link = ($row->platform ?? null) === 'facebook' ? ($facebook() ?? $rumble()) : ($rumble() ?? $facebook());
             if ($link === null) {
                 continue; // not ready, or a link we don't serve (other host, YouTube, someone else's page…)
             }
