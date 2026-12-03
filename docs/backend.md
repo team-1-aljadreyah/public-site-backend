@@ -240,6 +240,7 @@ Unknown slug, or an item that isn't public: `404`. Related items are computed by
 type Cue = { from: number; to: number; text: string };   // seconds; text is plain text
 type Video = {
   id: string;                                 // media library id
+  title: L;                                   // the video's name in the CMS library: one text, served as ar (en/ku/syr null)
   platform: "rumble" | "facebook";
   url: string;                                // rumble: the page (or embed) link; facebook: https://www.facebook.com/…
   embedUrl: string | null;                    // rumble only: https://rumble.com/embed/<id>/

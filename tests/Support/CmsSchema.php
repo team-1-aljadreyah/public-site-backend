@@ -284,10 +284,12 @@ final class CmsSchema
             $s->getConnection()->statement('CREATE VIEW '.CmsTables::MEDIA_VIEW.' AS SELECT id, kind, object_key AS storage_key, w AS width, h AS height, '
                 ."original_filename AS name, size_label AS size, updated_at FROM media_assets WHERE visibility = 'public' AND kind <> 'video' "
                 ."AND object_key IS NOT NULL AND object_key LIKE 'public/%'");
+            $s->getConnection()->statement('CREATE VIEW '.CmsTables::VIDEO_VIEW." AS SELECT id, original_filename AS title, updated_at FROM media_assets WHERE visibility = 'public' AND kind = 'video'");
         } else {
             // Real MySQL: exactly the SQL site:grants-sql prints for DevOps.
             $db = $s->getConnection()->getDatabaseName();
             $s->getConnection()->statement(CmsTables::mediaViewSql($db, $db, 'v3'));
+            $s->getConnection()->statement(CmsTables::videoViewSql($db, $db));
         }
     }
 

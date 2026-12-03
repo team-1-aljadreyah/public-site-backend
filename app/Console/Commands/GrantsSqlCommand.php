@@ -112,6 +112,11 @@ class GrantsSqlCommand extends Command
         $this->line(CmsTables::mediaViewSql($db, $db, $schema).';');
         $this->line('GRANT SELECT (`'.implode('`, `', CmsTables::MEDIA_VIEW_COLUMNS)."`) ON `{$db}`.`".CmsTables::MEDIA_VIEW."` TO {$user}@{$host};");
 
+        // Public videos' titles only (never other files' names).
+        $this->line("-- Public videos only: their title (the CMS keeps it as the media item's name).");
+        $this->line(CmsTables::videoViewSql($db, $db).';');
+        $this->line('GRANT SELECT (`'.implode('`, `', CmsTables::VIDEO_VIEW_COLUMNS)."`) ON `{$db}`.`".CmsTables::VIDEO_VIEW."` TO {$user}@{$host};");
+
         return self::SUCCESS;
     }
 

@@ -158,6 +158,9 @@ components:
       required: [id, platform, url]
       properties:
         id: { type: string }
+        title:
+          $ref: '#/components/schemas/L'
+          description: The video's name in the CMS media library (one text, served as ar; en/ku/syr null). ar is null without the public_site_videos view.
         platform: { type: string, enum: [rumble, facebook] }
         url: { type: string, format: uri }
         embedUrl: { type: [string, 'null'], description: 'rumble only: https://rumble.com/embed/<id>/' }

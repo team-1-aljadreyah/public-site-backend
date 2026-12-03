@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\PublicApi;
 
 use App\Modules\Cms\CmsFeatures;
+use App\Modules\Cms\CmsTables;
 use App\Modules\Cms\PublicVisibility as V;
 use App\Modules\PublicApi\Support\Media;
 use App\Modules\PublicApi\Support\Text;
@@ -18,7 +19,7 @@ use Illuminate\Database\Query\Builder;
  * otherwise the item simply has no video. YouTube never.
  *
  * Shape (docs/backend.md §3.3):
- *   { id, platform: "rumble"|"facebook", url, embedUrl, rumbleId, art, cover, length, captions, transcript }
+ *   { id, title, platform: "rumble"|"facebook", url, embedUrl, rumbleId, art, cover, length, captions, transcript }
  */
 final class VideoRepository
 {
@@ -60,6 +61,16 @@ final class VideoRepository
         }
         app(MediaLibrary::class)->prefetch($rows->pluck('art')->all());
 
+        // The video's name in the CMS media library (one text, not translated): served as Arabic.
+        $titles = [];
+        if (app(CmsFeatures::class)->videoTitles()) {
+            foreach ($rows->pluck('media_id')->chunk(500) as $chunk) {
+                foreach (V::db()->table(CmsTables::VIDEO_VIEW)->whereIn('id', $chunk->all())->get(['id', 'title']) as $t) {
+                    $titles[$t->id] = self::title($t->title);
+                }
+            }
+        }
+
         $captions = [];
         foreach (V::db()->table('media_captions')->whereIn('media_id', $rows->pluck('media_id'))->get(['media_id', 'lang', 'vtt_content']) as $row) {
             $cues = Vtt::cues((string) $row->vtt_content);
@@ -85,6 +96,7 @@ final class VideoRepository
             $ref = Media::ref($row->art);
             $out[$row->media_id] = [
                 'id' => $row->media_id,
+                'title' => ['ar' => $titles[$row->media_id] ?? null, 'en' => null, 'ku' => null, 'syr' => null],
                 'platform' => $link['platform'],
                 'url' => $link['url'],
                 'embedUrl' => $link['embedUrl'] ?? null,
@@ -99,5 +111,16 @@ final class VideoRepository
         }
 
         return $out;
+    }
+
+    /** Plain text, one line, at most 200 characters; empty → null. */
+    private static function title(mixed $v): ?string
+    {
+        if (! is_string($v) || ! mb_check_encoding($v, 'UTF-8')) {
+            return null;
+        }
+        $v = trim((string) preg_replace('/\s+/u', ' ', (string) preg_replace('/\p{C}/u', '', $v)));
+
+        return $v !== '' ? mb_substr($v, 0, 200) : null;
     }
 }

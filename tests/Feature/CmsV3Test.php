@@ -221,3 +221,27 @@ it('serves attachment URLs as the CMS stores them: public https only, never the 
         ->and($files[0])->toBe(['name' => 'قرار.pdf', 'kind' => 'pdf', 'size' => '240 KB', 'url' => 'https://storage.ama8.uk/public/2026/12/a.pdf'])
         ->and(json_encode($files))->not->toContain('/api/v1/media')->not->toContain('javascript')->not->toContain('evil');
 });
+
+it('serves a library video its title from the public videos view, never a private file name', function () {
+    v3Only($this);
+    config(['site.facebook_pages' => 'officepage']);
+    $add = function (string $id, string $name, string $visibility = 'public', string $kind = 'video') {
+        cms()->table('media_assets')->insert(['id' => $id, 'uuid' => "u-{$id}", 'kind' => $kind, 'disk' => 'facebook', 'original_filename' => $name,
+            'size_label' => 'Facebook', 'art' => 'podium', 'visibility' => $visibility, 'uploaded_at' => ts($this->now), 'updated_at' => ts($this->now)]);
+        if ($kind === 'video') {
+            cms()->table('media_videos')->insert(['media_id' => $id, 'source_url' => 'https://www.facebook.com/officepage/videos/'.crc32($id), 'oembed_status' => 'ready',
+                'platform' => 'facebook', 'transcript_ar' => '', 'transcript_en' => '', 'transcript_ku' => '', 'transcript_syr' => '']);
+        }
+    };
+    $add('m_v1', "  مؤتمر\u{202E} صحفي \n ");
+    $add('m_v2', '');
+    $add('m_priv', 'سري', 'private');
+    $add('m_doc', 'عريضة-أحمد.pdf', 'public', 'pdf');
+
+    $videos = collect($this->getJson('/api/v1/public/videos')->assertOk()->json('videos'))->keyBy('id');
+
+    expect($videos->keys()->sort()->values()->all())->toBe(['m_v1', 'm_v2'])
+        ->and($videos['m_v1']['title'])->toBe(['ar' => 'مؤتمر صحفي', 'en' => null, 'ku' => null, 'syr' => null])
+        ->and($videos['m_v2']['title']['ar'])->toBeNull()
+        ->and(cms()->table(CmsTables::VIDEO_VIEW)->pluck('id')->sort()->values()->all())->toBe(['m_v1', 'm_v2']);
+});

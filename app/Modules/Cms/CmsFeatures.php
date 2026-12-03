@@ -67,6 +67,12 @@ final class CmsFeatures
         return $this->columns('media_videos', ['length', 'platform']);
     }
 
+    /** The public_site_videos view (created by `site:grants-sql`): library videos get their title. */
+    public function videoTitles(): bool
+    {
+        return $this->table(CmsTables::VIDEO_VIEW);
+    }
+
     /**
      * The public_site_media view (created by `site:grants-sql`) AND the public media address
      * (SITE_MEDIA_BASE_URL, the CMS's AWS_URL): media library ids become real image URLs.

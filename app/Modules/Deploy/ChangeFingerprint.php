@@ -134,6 +134,9 @@ final class ChangeFingerprint
             $parts['mediaLibrary'] = sha1((string) json_encode($db->table(CmsTables::MEDIA_VIEW)->orderBy('id')
                 ->get(['id', 'storage_key', 'width', 'height', 'name', 'size', 'updated_at'])->all()));
         }
+        if ($f->videoTitles()) {
+            $parts['videoTitles'] = sha1((string) json_encode($db->table(CmsTables::VIDEO_VIEW)->orderBy('id')->get(['id', 'title'])->all()));
+        }
         if ($f->settings()) {
             $parts['settings'] = $db->table(CmsTables::SETTINGS_VIEW)->orderBy('group_key')->get(['group_key', 'value_json'])
                 ->map(static fn ($r) => [$r->group_key, sha1((string) $r->value_json)])->all();

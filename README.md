@@ -114,6 +114,9 @@ MYSQL_IT_HOST=127.0.0.1 MYSQL_IT_PORT=33068 MYSQL_IT_PASSWORD=root-local-only ph
 - [ ] `php artisan site:check-cms-schema --require-v3` passes on the server. It prints the schema level
       (v1 original, v2 = 2026-12-01 upgrade, v3 = the live CMS with albums, video length/platform, image
       sizes and the media view) and lists any feature that is off.
+- [ ] **Video titles** (both setups create the `public_site_videos` view): public videos' names only
+      (`original_filename` of `kind = 'video'`, `visibility = 'public'`); never other files' names.
+      Without it, videos come back with `title.ar = null`.
 - [ ] **Public media** (both setups create the `public_site_media` view): set `SITE_MEDIA_BASE_URL` to
       the CMS's public media address (its `AWS_URL`; today `https://storage.ama8.uk`, no trailing path). Without it every
       media library picture or file comes back `null`. The view has only public, non-video files whose
@@ -159,7 +162,7 @@ MYSQL_IT_HOST=127.0.0.1 MYSQL_IT_PORT=33068 MYSQL_IT_PASSWORD=root-local-only ph
       Test from outside the office network: `curl -sS https://<api-host>/api/v1/health` → `{"ok":true}`.
 - [ ] Generate the build token (`openssl rand -hex 32`, at least 32 characters) and set the same value
       as `PUBLIC_API_BUILD_TOKEN` in this app's `.env` and as a **secret** (not a plain variable, never
-      `NEXT_PUBLIC_`) in the Cloudflare Pages project, with `PUBLIC_API_URL=https://<api-host>/api/v1`.
+      `NEXT_PUBLIC_`) in the Cloudflare Pages project, with `NEXT_PUBLIC_API_URL=https://<api-host>/api/v1` (public on purpose: the forms need it in the browser).
       Check: `curl -sS -H "X-Build-Token: <token>" https://<api-host>/api/v1/public/settings` → `200`, and without
       the header → `401`. **Rotating it** (e.g. when someone leaves, or once a year): set the new value in
       Cloudflare first, then in `.env`, then `php artisan config:clear`, then trigger a build to confirm.

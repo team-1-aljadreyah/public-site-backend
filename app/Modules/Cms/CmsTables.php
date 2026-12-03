@@ -83,6 +83,11 @@ final class CmsTables
 
     public const MEDIA_VIEW_COLUMNS = ['id', 'kind', 'storage_key', 'width', 'height', 'name', 'size', 'updated_at'];
 
+    /** Public videos' names (the title the editor gives a video in the media library), created by site:grants-sql. */
+    public const VIDEO_VIEW = 'public_site_videos';
+
+    public const VIDEO_VIEW_COLUMNS = ['id', 'title', 'updated_at'];
+
     /** A view over cms_settings with only the groups the public site shows (created by site:grants-sql, v2). */
     public const SETTINGS_VIEW = 'public_site_settings';
 
@@ -122,6 +127,17 @@ final class CmsTables
             .'`original_filename` AS `name`, `size_label` AS `size`, `updated_at` '
             ."FROM `{$source}`.`media_assets` "
             ."WHERE `visibility` = 'public' AND `kind` <> 'video' AND `object_key` IS NOT NULL AND `object_key` LIKE 'public/%'";
+    }
+
+    /**
+     * Public videos only: their name (media_assets.original_filename, which the CMS uses as a video's
+     * title). Never other files' names: a private file's name can contain a person's name.
+     */
+    public static function videoViewSql(string $source, string $target): string
+    {
+        return "CREATE OR REPLACE ALGORITHM=MERGE SQL SECURITY DEFINER VIEW `{$target}`.`".self::VIDEO_VIEW.'` AS '
+            .'SELECT `id`, `original_filename` AS `title`, `updated_at` '
+            ."FROM `{$source}`.`media_assets` WHERE `visibility` = 'public' AND `kind` = 'video'";
     }
 
     /**
@@ -174,6 +190,7 @@ final class CmsTables
             $out[] = self::settingsViewSql($cms, $views);
         }
         $out[] = self::mediaViewSql($cms, $views, $version);
+        $out[] = self::videoViewSql($cms, $views);
 
         return $out;
     }
@@ -225,7 +242,7 @@ final class CmsTables
         return [
             'core' => $check(self::CORE),
             'v2' => $check([...self::V2, self::SETTINGS_VIEW => self::SETTINGS_VIEW_COLUMNS]),
-            'v3' => $check([...self::V3, self::MEDIA_VIEW => self::MEDIA_VIEW_COLUMNS]),
+            'v3' => $check([...self::V3, self::MEDIA_VIEW => self::MEDIA_VIEW_COLUMNS, self::VIDEO_VIEW => self::VIDEO_VIEW_COLUMNS]),
         ];
     }
 }
