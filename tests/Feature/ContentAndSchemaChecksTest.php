@@ -79,7 +79,9 @@ it('prints column-level read-only grants that never touch private CMS tables or 
         ->doesntExpectOutputToContain('`users`')
         ->doesntExpectOutputToContain('`tags`')
         ->doesntExpectOutputToContain('`menus`')
-        ->doesntExpectOutputToContain('object_key')
+        // Storage keys are never granted; only the public-media view reads them, for public files only.
+        ->doesntExpectOutputToContain('`object_key`, ')
+        ->doesntExpectOutputToContain('`object_key`) ON')
         ->doesntExpectOutputToContain('`email`')
         ->doesntExpectOutputToContain('sms_outbox')
         ->doesntExpectOutputToContain('audit_logs')

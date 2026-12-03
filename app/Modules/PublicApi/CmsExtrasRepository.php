@@ -35,6 +35,7 @@ final class CmsExtrasRepository
     public function __construct(
         private readonly CmsFeatures $features,
         private readonly ContentRepository $content,
+        private readonly MediaLibrary $media,
     ) {}
 
     // ------------------------------------------------------------------ settings (view, 4 groups)
@@ -100,8 +101,8 @@ final class CmsExtrasRepository
             // CMS placeholders: {title} (the page) and {site} (identity.siteName).
             'titleTemplate' => $this->l(Text::json($row?->title_template_json, [])),
             'defaultDescription' => $this->l(Text::json($row?->description_json, [])),
-            // A media library id in the CMS: null until the public-media view exists.
-            'shareImage' => null,
+            // A media library image (through the public-media view only); null without it.
+            'shareImage' => is_string($row?->share_image_id) ? $this->media->image($row->share_image_id) : null,
             'sitemapExcluded' => array_values(array_intersect(
                 array_map('strval', (array) Text::json($row?->sitemap_excluded_json, [])),
                 SiteRepository::SECTIONS,
@@ -284,8 +285,11 @@ final class CmsExtrasRepository
                 'id' => is_string($b['id'] ?? null) && preg_match('/^[A-Za-z0-9_-]{1,64}$/', $b['id']) ? $b['id'] : null,
                 'title' => $this->l($b['title'] ?? null),
                 'text' => $this->l($b['text'] ?? null),
-                // Media library ids: null until the public-media view exists.
-                'files' => null,
+                // Media library files (public only, never videos): URL, name, size. Unresolvable ids are left out.
+                'files' => array_values(array_filter(array_map(
+                    fn ($m): ?array => $this->media->file($m),
+                    array_slice((array) ($b['mediaIds'] ?? []), 0, 6)
+                ))),
             ];
         }
         $contact = is_array($p['contact'] ?? null) ? $p['contact'] : [];

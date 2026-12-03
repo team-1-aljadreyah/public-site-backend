@@ -4,18 +4,21 @@ declare(strict_types=1);
 
 namespace App\Console\Commands;
 
+use App\Modules\Cms\CmsFeatures;
 use App\Modules\Cms\CmsTables;
 use Illuminate\Console\Command;
 
 class CheckCmsSchemaCommand extends Command
 {
-    protected $signature = 'site:check-cms-schema {--require-v2 : Also fail when a v2 feature is not readable}';
+    protected $signature = 'site:check-cms-schema
+        {--require-v2 : Also fail when a v2 feature is not readable}
+        {--require-v3 : Also fail when a v2 or v3 feature is not readable (the live CMS)}';
 
     protected $description = 'Check that every CMS table/column this app reads still exists and is readable (run after each CMS release).';
 
-    public function handle(): int
+    public function handle(CmsFeatures $features): int
     {
-        ['core' => $core, 'v2' => $v2] = CmsTables::missing();
+        ['core' => $core, 'v2' => $v2, 'v3' => $v3] = CmsTables::missing();
 
         if ($core !== []) {
             $this->error('CMS schema changed. Missing or not readable:');
@@ -26,18 +29,22 @@ class CheckCmsSchemaCommand extends Command
             return self::FAILURE;
         }
 
-        if ($v2 === []) {
-            $this->info('CMS schema v2: all '.count(CmsTables::columns('v2')).' tables, the settings view and their columns are readable.');
-
-            return self::SUCCESS;
+        $level = $v2 !== [] ? 'v1' : ($v3 !== [] ? 'v2' : 'v3');
+        $this->info("CMS schema {$level}: all ".count(CmsTables::columns($level)).' tables and their columns are readable.');
+        foreach (['v2' => $v2, 'v3' => $v3] as $name => $missing) {
+            if ($missing !== []) {
+                $this->warn("{$name} features are off (missing or not granted):");
+                foreach ($missing as $item) {
+                    $this->line("  - {$item}");
+                }
+            }
+        }
+        if (! $features->mediaLibrary() && $v3 === []) {
+            $this->warn('Media library pictures are off: set SITE_MEDIA_BASE_URL (the CMS\'s public media address).');
         }
 
-        $this->info('CMS schema: all '.count(CmsTables::CORE).' core tables and their columns are readable.');
-        $this->warn('v2 features are off (missing or not granted):');
-        foreach ($v2 as $item) {
-            $this->line("  - {$item}");
-        }
+        $fail = ($this->option('require-v2') && $v2 !== []) || ($this->option('require-v3') && ($v2 !== [] || $v3 !== []));
 
-        return $this->option('require-v2') ? self::FAILURE : self::SUCCESS;
+        return $fail ? self::FAILURE : self::SUCCESS;
     }
 }

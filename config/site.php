@@ -28,6 +28,10 @@ return [
     // checked from the URL. Off by default (safer); turn on only if the team accepts that.
     'facebook_reels' => (bool) env('SITE_FACEBOOK_REELS', false),
 
+    // The CMS's public media address (its AWS_URL, e.g. https://media.example.gov.iq). Media library
+    // pictures and files are this + their storage key, read from the public_site_media view.
+    'media_base_url' => env('SITE_MEDIA_BASE_URL'),
+
     'deploy' => [
         // Cloudflare Pages deploy hook. Secret: never logged and never returned by the API.
         'hook_url' => env('CLOUDFLARE_PAGES_DEPLOY_HOOK'),

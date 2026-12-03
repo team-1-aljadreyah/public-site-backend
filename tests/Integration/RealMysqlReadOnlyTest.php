@@ -52,7 +52,7 @@ beforeEach(function () {
 
     // Same tables/columns as the CMS (tests/Support/CmsSchema.php), plus sample rows, as admin.
     CmsSchema::create('it_admin');
-    if (CmsSchema::version() === 'v2') {
+    if (CmsSchema::version() !== 'v1') {
         DB::connection('it_admin')->table('cms_settings')->insert([
             ['group_key' => 'contact', 'value_json' => json_encode(['email' => 'info@example.gov.iq', 'phone' => '+964 1 000 0000', 'address' => ['ar' => 'بغداد']]), 'secret_encrypted' => null],
             ['group_key' => 'email', 'value_json' => json_encode(['host' => 'SECRET-SMTP-HOST', 'username' => 'SECRET-SMTP-USER']), 'secret_encrypted' => 'SECRET-SMTP-PASSWORD'],
@@ -159,7 +159,7 @@ it('blocks writes through the session statement alone, even for a user that may 
 })->group('mysql');
 
 it('can never read cms_settings (SMTP password, email group), only the 4 public groups through the view', function (string $sql) {
-    if (CmsSchema::version() !== 'v2') {
+    if (CmsSchema::version() === 'v1') {
         $this->markTestSkipped('cms_settings exists since CMS v2.');
     }
 
@@ -173,7 +173,7 @@ it('can never read cms_settings (SMTP password, email group), only the 4 public 
 ])->group('mysql');
 
 it('sees only the public settings groups through the view', function () {
-    if (CmsSchema::version() !== 'v2') {
+    if (CmsSchema::version() === 'v1') {
         $this->markTestSkipped('cms_settings exists since CMS v2.');
     }
 
@@ -212,7 +212,7 @@ it('serves every endpoint and runs the rebuild watcher with only the generated g
     $admin->table('committee_members')->insert(['version_id' => $v, 'title_ar' => 'رئيس']);
     $admin->table('committee_news')->insert(['version_id' => $v, 'content_id' => 'c_1']);
 
-    if (CmsSchema::version() === 'v2') {
+    if (CmsSchema::version() !== 'v1') {
         $admin->table('content_translations')->where('lang', 'en')->update(['status' => 'draft', 'title' => 'DRAFT', 'live' => true,
             'live_snapshot_json' => json_encode(['title' => 'Live statement', 'summary' => '', 'body' => json_decode(EMPTY_DOC, true), 'seo' => ['slug' => '', 'title' => '', 'description' => '']])]);
         $admin->table('programme_files')->insert(['id' => 'pf_1', 'sort_order' => 0, 'published_at' => $now]);
@@ -228,7 +228,7 @@ it('serves every endpoint and runs the rebuild watcher with only the generated g
     config(['site.build_token' => TEST_BUILD_TOKEN, 'cache.default' => 'array']);
     $this->withHeaders(['X-Build-Token' => TEST_BUILD_TOKEN]);
 
-    foreach (['site', 'homepage', 'content', 'content/sample', 'videos', 'people', 'committees', 'albums', 'downloads', 'programme', 'pages', ...(CmsSchema::version() === 'v2' ? ['pages/faq'] : [])] as $path) {
+    foreach (['site', 'homepage', 'content', 'content/sample', 'videos', 'people', 'committees', 'albums', 'downloads', 'programme', 'pages', ...(CmsSchema::version() !== 'v1' ? ['pages/faq'] : [])] as $path) {
         $response = $this->getJson("/api/v1/{$path}");
         expect($response->status())->toBe(200, "/{$path}: ".$response->getContent());
     }
@@ -236,7 +236,7 @@ it('serves every endpoint and runs the rebuild watcher with only the generated g
         ->and($this->getJson('/api/v1/committees')->json('committees.0.news'))->toBe(['sample'])
         ->and($this->getJson('/api/v1/homepage')->json('blocks.0.items.ar'))->toBe(['sample']);
 
-    if (CmsSchema::version() === 'v2') {
+    if (CmsSchema::version() !== 'v1') {
         $site = $this->getJson('/api/v1/site')->json();
         expect($this->getJson('/api/v1/content/sample')->json('texts.en.title'))->toBe('Live statement')
             ->and($this->getJson('/api/v1/programme')->json('files.0'))->toMatchArray(['committee' => 'c', 'news' => ['sample']])
@@ -247,4 +247,95 @@ it('serves every endpoint and runs the rebuild watcher with only the generated g
 
     Storage::fake('local');
     $this->artisan('site:watch-changes')->expectsOutput('Rebuild watcher: initialized')->assertSuccessful();
+})->group('mysql');
+
+it('serves only public, non-video files through the media view, never a private file\'s location', function () {
+    if (CmsSchema::version() !== 'v3') {
+        $this->markTestSkipped('The media view needs the live CMS columns (w/h).');
+    }
+    $admin = DB::connection('it_admin');
+    $row = fn (string $id, string $kind, string $visibility, ?string $key, ?int $w = null, ?string $dims = null) => ['id' => $id, 'uuid' => "u-{$id}",
+        'kind' => $kind, 'disk' => 'r2', 'object_key' => $key, 'original_filename' => "{$id}.jpg", 'size_label' => '1 MB', 'dims' => $dims,
+        'w' => $w, 'h' => $w === null ? null : 600, 'visibility' => $visibility, 'uploaded_at' => now()];
+    $admin->table('media_assets')->insert([
+        $row('m_pub', 'image', 'public', 'public/2026/a.jpg', 800),
+        $row('m_dims', 'image', 'public', 'public/2026/b.jpg', null, '1024x768'),
+        $row('m_priv', 'image', 'private', 'private/2026/secret.jpg', 800),
+        $row('m_badkey', 'image', 'public', 'private/2026/c.jpg', 800),
+        $row('m_vid', 'video', 'public', 'public/2026/v.mp4', 800),
+    ]);
+
+    $rows = DB::connection('cms')->table('public_site_media')->orderBy('id')->get(['id', 'storage_key', 'width', 'height'])->keyBy('id');
+
+    expect($rows->keys()->all())->toBe(['m_dims', 'm_pub'])
+        ->and((int) $rows['m_pub']->width)->toBe(800)
+        ->and((int) $rows['m_dims']->width)->toBe(1024)->and((int) $rows['m_dims']->height)->toBe(768)
+        ->and(json_encode($rows))->not->toContain('secret');
+
+    config(['site.media_base_url' => 'https://media.example.test', 'site.build_token' => TEST_BUILD_TOKEN, 'cache.default' => 'array']);
+    $admin->table('seo_settings')->insert(['id' => 'default', 'title_template_json' => '{}', 'description_json' => '{}', 'share_image_id' => 'm_pub', 'sitemap_excluded_json' => '[]']);
+    expect($this->withHeaders(['X-Build-Token' => TEST_BUILD_TOKEN])->getJson('/api/v1/site')->json('seo.shareImage'))
+        ->toBe(['src' => 'https://media.example.test/public/2026/a.jpg', 'width' => 800, 'height' => 600]);
+})->group('mysql');
+
+it('works on shared cPanel hosting: views made by the CMS account user, our user sees only the views database', function () {
+    if (CmsSchema::version() === 'v1') {
+        $this->markTestSkipped('Checked on the v2/v3 schema.');
+    }
+    $admin = DB::connection('it_admin');
+    $views = "{$this->itDb}_v";
+    $owner = "{$this->itUser}_o";
+    $reader = "{$this->itUser}_r";
+    $pw = Str::random(24).'aA1!';
+    // Like cPanel: the account's CMS user has ALL on its own databases and no GRANT OPTION; our user
+    // only gets SELECT on the views database ("add user to database", SELECT ticked).
+    $admin->statement("CREATE DATABASE `{$views}`");
+    $admin->statement("CREATE USER '{$owner}'@'%' IDENTIFIED BY '{$pw}'");
+    $admin->statement("GRANT ALL PRIVILEGES ON `{$this->itDb}`.* TO '{$owner}'@'%'");
+    $admin->statement("GRANT ALL PRIVILEGES ON `{$views}`.* TO '{$owner}'@'%'");
+    $admin->statement("CREATE USER '{$reader}'@'%' IDENTIFIED BY '{$pw}'");
+    $admin->statement("GRANT SELECT ON `{$views}`.* TO '{$reader}'@'%'");
+
+    try {
+        $base = [...config('database.connections.cms'), 'password' => $pw];
+        config(['database.connections.it_owner' => [...$base, 'database' => $views, 'username' => $owner, 'options' => []]]);
+        Artisan::call('site:grants-sql', ['--mode' => 'views', '--database' => $this->itDb, '--views-database' => $views, '--schema' => CmsSchema::version()]);
+        foreach (array_filter(array_map('trim', explode("\n", Artisan::output())), static fn (string $l): bool => $l !== '' && ! str_starts_with($l, '--')) as $sql) {
+            DB::connection('it_owner')->unprepared(rtrim($sql, ';'));
+        }
+
+        // The CMS owner can't hand out column grants on shared hosting, which is why views exist.
+        expect(fn () => DB::connection('it_owner')->statement("GRANT SELECT (`id`) ON `{$this->itDb}`.`content_items` TO '{$reader}'@'%'"))
+            ->toThrow(QueryException::class);
+
+        $admin->table('categories')->insert(['id' => 'cat_1', 'sort_order' => 0, 'active' => true]);
+        $admin->table('content_items')->insert([
+            ['id' => 'c_pub', 'type' => 'news', 'status' => 'published', 'category_id' => 'cat_1', 'publish_at' => now()->subHour(), 'updated_at' => now(), 'fields_json' => '{}', 'files_json' => '[]'],
+            ['id' => 'c_draft', 'type' => 'news', 'status' => 'draft', 'category_id' => 'cat_1', 'publish_at' => now()->subHour(), 'updated_at' => now(), 'fields_json' => '{}', 'files_json' => '[]'],
+        ]);
+        $admin->table('content_translations')->insert(['content_id' => 'c_pub', 'content_type' => 'news', 'lang' => 'ar', 'status' => 'published',
+            'title' => 'خبر', 'summary' => '', 'body_json' => EMPTY_DOC, 'seo_slug' => 'pub', 'published_at' => now()]);
+
+        config(['database.connections.cms' => [...$base, 'database' => $views, 'username' => $reader]]);
+        DB::purge('cms');
+
+        // Drafts never reach our user, and the CMS database itself is closed to it.
+        expect(DB::connection('cms')->table('content_items')->pluck('id')->all())->toBe(['c_pub'])
+            ->and(fn () => DB::connection('cms')->select("select id from `{$this->itDb}`.`content_items`"))->toThrow(QueryException::class, 'denied')
+            ->and(fn () => DB::connection('cms')->select("select secret_encrypted from `{$this->itDb}`.`cms_settings`"))->toThrow(QueryException::class, 'denied')
+            ->and(fn () => DB::connection('cms')->table('content_items')->insert(['id' => 'x']))->toThrow(QueryException::class);
+
+        $this->artisan('site:check-cms-schema')->assertSuccessful();
+        config(['site.build_token' => TEST_BUILD_TOKEN, 'cache.default' => 'array']);
+        $this->withHeaders(['X-Build-Token' => TEST_BUILD_TOKEN]);
+        foreach (['site', 'homepage', 'content', 'content/pub', 'videos', 'people', 'committees', 'programme', 'pages'] as $path) {
+            expect($this->getJson("/api/v1/{$path}")->status())->toBe(200, $path);
+        }
+    } finally {
+        DB::purge('cms');
+        DB::purge('it_owner');
+        $admin->statement("DROP USER IF EXISTS '{$owner}'@'%'");
+        $admin->statement("DROP USER IF EXISTS '{$reader}'@'%'");
+        $admin->statement("DROP DATABASE IF EXISTS `{$views}`");
+    }
 })->group('mysql');

@@ -18,7 +18,9 @@ final class CmsSchema
     /** The CMS schema the tests run against: CMS_TEST_SCHEMA=v1|v2 (default v2). */
     public static function version(): string
     {
-        return env('CMS_TEST_SCHEMA', 'v2') === 'v1' ? 'v1' : 'v2';
+        $v = (string) env('CMS_TEST_SCHEMA', 'v3');
+
+        return in_array($v, ['v1', 'v2', 'v3'], true) ? $v : 'v3';
     }
 
     public static function create(string $connection = 'cms', ?string $version = null): void
@@ -252,8 +254,40 @@ final class CmsSchema
             $t->unsignedInteger('sort_order')->default(0);
         });
 
-        if ($version === 'v2') {
+        if ($version !== 'v1') {
             self::v2($connection);
+        }
+        if ($version === 'v3') {
+            self::v3($connection);
+        }
+    }
+
+    /**
+     * The live CMS (2026-12-03): C100 albums, C101 video length/platform, real image sizes, as the CMS
+     * owner described them (photos_json, length, platform, w, h), plus the public-media view.
+     */
+    private static function v3(string $connection): void
+    {
+        $s = Schema::connection($connection);
+        $s->table('content_items', fn (Blueprint $t) => $t->json('photos_json')->nullable());
+        $s->table('media_videos', function (Blueprint $t) {
+            $t->string('length', 16)->nullable();
+            $t->string('platform', 16)->nullable(); // type and default not published yet: treated as a hint
+        });
+        $s->table('media_assets', function (Blueprint $t) {
+            $t->unsignedInteger('w')->nullable();
+            $t->unsignedInteger('h')->nullable();
+        });
+
+        // The view site:grants-sql creates (MySQL syntax there; the same rows and columns here).
+        if ($s->getConnection()->getDriverName() === 'sqlite') {
+            $s->getConnection()->statement('CREATE VIEW '.CmsTables::MEDIA_VIEW.' AS SELECT id, kind, object_key AS storage_key, w AS width, h AS height, '
+                ."original_filename AS name, size_label AS size, updated_at FROM media_assets WHERE visibility = 'public' AND kind <> 'video' "
+                ."AND object_key IS NOT NULL AND object_key LIKE 'public/%'");
+        } else {
+            // Real MySQL: exactly the SQL site:grants-sql prints for DevOps.
+            $db = $s->getConnection()->getDatabaseName();
+            $s->getConnection()->statement(CmsTables::mediaViewSql($db, $db, 'v3'));
         }
     }
 

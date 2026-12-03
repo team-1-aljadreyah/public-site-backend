@@ -11,9 +11,10 @@ namespace App\Modules\PublicApi\Support;
  * - Facebook: only the office's own page, stored as https://www.facebook.com/…:
  *     https://www.facebook.com/<office page>/videos/<digits>      always (the page is in the URL)
  *     https://www.facebook.com/reel/<digits>                      only with SITE_FACEBOOK_REELS=true:
- *       a reel URL doesn't name its page, so its owner can't be checked from the URL alone.
- *   Host exactly www.facebook.com, no query string, digits-only ids. fb.watch, m./web. hosts,
- *   /watch/?v=, /share/… and every look-alike are refused.
+ *     https://www.facebook.com/watch/?v=<digits>                  only with SITE_FACEBOOK_REELS=true:
+ *       these don't name their page, so their owner can't be checked from the URL alone.
+ *   Host exactly www.facebook.com, digits-only ids, no other query string. fb.watch, m./web. hosts,
+ *   /share/… (redirects to content we can't see) and every look-alike are refused.
  * - YouTube and everything else: refused.
  */
 final class VideoLink
@@ -58,5 +59,23 @@ final class VideoLink
         }
 
         return null;
+    }
+
+    /**
+     * Like facebook(), plus https://www.facebook.com/watch/?v=<digits>, which (like a reel) doesn't name
+     * its page: accepted only with SITE_FACEBOOK_REELS=true. fb.watch and /share/… links are redirects
+     * to content we can't see, so they are never accepted.
+     *
+     * @return array{platform: 'facebook', url: string}|null
+     */
+    public static function facebookAny(?string $url): ?array
+    {
+        if (is_string($url) && preg_match('#^https://www\.facebook\.com/watch/?\?v=(\d{1,25})$#', $url, $m)) {
+            return (bool) config('site.facebook_reels', false)
+                ? ['platform' => 'facebook', 'url' => "https://www.facebook.com/watch/?v={$m[1]}"]
+                : null;
+        }
+
+        return self::facebook($url);
     }
 }

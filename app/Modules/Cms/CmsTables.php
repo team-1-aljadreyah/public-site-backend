@@ -69,6 +69,20 @@ final class CmsTables
         'seo_redirects' => ['from_path', 'to_path', 'code'],
     ];
 
+    /**
+     * Columns the live CMS added on 2026-12-03 for its contract's C100 (albums) and C101 (videos), plus
+     * real image sizes ("v3"). Each switches a feature on when readable (CmsFeatures).
+     */
+    public const V3 = [
+        'content_items' => ['photos_json'],
+        'media_videos' => ['length', 'platform'],
+    ];
+
+    /** Public media only: id, storage key, size; never private files (created by site:grants-sql). */
+    public const MEDIA_VIEW = 'public_site_media';
+
+    public const MEDIA_VIEW_COLUMNS = ['id', 'kind', 'storage_key', 'width', 'height', 'name', 'size', 'updated_at'];
+
     /** A view over cms_settings with only the groups the public site shows (created by site:grants-sql, v2). */
     public const SETTINGS_VIEW = 'public_site_settings';
 
@@ -80,27 +94,98 @@ final class CmsTables
     /**
      * @return array<string, list<string>> table => columns, for one schema version
      */
-    public static function columns(string $version = 'v2'): array
+    public static function columns(string $version = 'v3'): array
     {
-        if ($version === 'v1') {
-            return self::CORE;
-        }
-
         $all = self::CORE;
-        foreach (self::V2 as $table => $columns) {
-            $all[$table] = array_values(array_unique([...($all[$table] ?? []), ...$columns]));
+        foreach ($version === 'v1' ? [] : ($version === 'v2' ? [self::V2] : [self::V2, self::V3]) as $level) {
+            foreach ($level as $table => $columns) {
+                $all[$table] = array_values(array_unique([...($all[$table] ?? []), ...$columns]));
+            }
         }
 
         return $all;
     }
 
-    /** SQL (MySQL 8.0) that creates the settings view; run by a MySQL admin, then granted to our user. */
-    public static function settingsViewSql(string $db): string
+    /**
+     * Public media only (images and documents, never videos or private files): the storage key the
+     * public URL is built from, the size in pixels, and the file name and size for downloads.
+     * v3 has real w/h columns; before that the size comes from `dims` ("2048x1376").
+     */
+    public static function mediaViewSql(string $source, string $target, string $version): string
     {
+        $dims = static fn (int $part): string => "CAST(NULLIF(SUBSTRING_INDEX(REPLACE(`dims`, '×', 'x'), 'x', {$part}), '') AS UNSIGNED)";
+        $width = $version === 'v3' ? "COALESCE(`w`, {$dims(1)})" : $dims(1);
+        $height = $version === 'v3' ? "COALESCE(`h`, {$dims(-1)})" : $dims(-1);
+
+        return "CREATE OR REPLACE ALGORITHM=MERGE SQL SECURITY DEFINER VIEW `{$target}`.`".self::MEDIA_VIEW.'` AS '
+            ."SELECT `id`, `kind`, `object_key` AS `storage_key`, {$width} AS `width`, {$height} AS `height`, "
+            .'`original_filename` AS `name`, `size_label` AS `size`, `updated_at` '
+            ."FROM `{$source}`.`media_assets` "
+            ."WHERE `visibility` = 'public' AND `kind` <> 'video' AND `object_key` IS NOT NULL AND `object_key` LIKE 'public/%'";
+    }
+
+    /**
+     * cPanel mode: one view per table in a separate database, created by the CMS's own database user.
+     * Columns as granted, and rows already limited to what the site can show (drafts, unpublished
+     * versions and private media never reach our user at all). PublicVisibility still applies on top.
+     *
+     * @return list<string> CREATE VIEW statements
+     */
+    public static function viewsSql(string $cms, string $views, string $version): array
+    {
+        $q = static fn (string $t): string => "`{$cms}`.`{$t}`";
+        $published = "SELECT `id` FROM {$q('content_items')} WHERE `status` = 'published'";
+        $liveCommittees = "SELECT `id` FROM {$q('committee_versions')} WHERE `version_type` = 'live'";
+        $liveProgramme = "SELECT `id` FROM {$q('programme_file_versions')} WHERE `version_type` = 'live'";
+        $liveHome = "SELECT `id` FROM {$q('homepage_versions')} WHERE `version_type` = 'live'";
+        $filters = [
+            'content_items' => "`status` = 'published'",
+            'content_translations' => "`content_id` IN ({$published})",
+            'content_people' => "`content_id` IN ({$published})",
+            'content_tags' => "`content_id` IN ({$published})",
+            'people' => '`approved_snapshot_json` IS NOT NULL',
+            'media_assets' => "`visibility` = 'public'",
+            'media_translations' => "`media_id` IN (SELECT `id` FROM {$q('media_assets')} WHERE `visibility` = 'public')",
+            'media_videos' => "`media_id` IN (SELECT `id` FROM {$q('media_assets')} WHERE `visibility` = 'public')",
+            'media_captions' => "`media_id` IN (SELECT `id` FROM {$q('media_assets')} WHERE `visibility` = 'public')",
+            'menu_versions' => "`version_type` = 'live'",
+            'homepage_versions' => "`version_type` = 'live'",
+            'homepage_blocks' => "`version_id` IN ({$liveHome})",
+            'homepage_block_items' => "`block_id` IN (SELECT `id` FROM {$q('homepage_blocks')} WHERE `version_id` IN ({$liveHome}))",
+            'committee_versions' => "`version_type` = 'live'",
+            'committee_translations' => "`version_id` IN ({$liveCommittees})",
+            'committee_duties' => "`version_id` IN ({$liveCommittees})",
+            'committee_members' => "`version_id` IN ({$liveCommittees})",
+            'committee_news' => "`version_id` IN ({$liveCommittees})",
+            'programme_file_versions' => "`version_type` = 'live'",
+            'programme_file_translations' => "`version_id` IN ({$liveProgramme})",
+            'programme_file_steps' => "`version_id` IN ({$liveProgramme})",
+            'programme_file_news' => "`version_id` IN ({$liveProgramme})",
+            'info_documents' => '`live_json` IS NOT NULL',
+        ];
+
+        $out = [];
+        foreach (self::columns($version) as $table => $columns) {
+            $cols = implode(', ', array_map(static fn (string $c): string => "`{$c}`", $columns));
+            $where = isset($filters[$table]) ? " WHERE {$filters[$table]}" : '';
+            $out[] = "CREATE OR REPLACE SQL SECURITY DEFINER VIEW `{$views}`.`{$table}` AS SELECT {$cols} FROM {$q($table)}{$where}";
+        }
+        if ($version !== 'v1') {
+            $out[] = self::settingsViewSql($cms, $views);
+        }
+        $out[] = self::mediaViewSql($cms, $views, $version);
+
+        return $out;
+    }
+
+    /** SQL (MySQL 8.0) that creates the settings view; run by a MySQL admin, then granted to our user. */
+    public static function settingsViewSql(string $source, ?string $target = null): string
+    {
+        $target ??= $source;
         $groups = implode(', ', array_map(static fn (string $g): string => "'{$g}'", self::SETTINGS_GROUPS));
 
-        return "CREATE OR REPLACE ALGORITHM=MERGE SQL SECURITY DEFINER VIEW `{$db}`.`".self::SETTINGS_VIEW.'` AS '
-            .'SELECT `group_key`, `value_json`, `updated_at` FROM `'.$db.'`.`cms_settings` '
+        return "CREATE OR REPLACE ALGORITHM=MERGE SQL SECURITY DEFINER VIEW `{$target}`.`".self::SETTINGS_VIEW.'` AS '
+            .'SELECT `group_key`, `value_json`, `updated_at` FROM `'.$source.'`.`cms_settings` '
             ."WHERE `group_key` IN ({$groups})";
     }
 
@@ -108,7 +193,7 @@ final class CmsTables
      * What's missing for each schema level. Core problems break the app; v2 problems only switch
      * features off.
      *
-     * @return array{core: list<string>, v2: list<string>}
+     * @return array{core: list<string>, v2: list<string>, v3: list<string>}
      */
     public static function missing(): array
     {
@@ -140,6 +225,7 @@ final class CmsTables
         return [
             'core' => $check(self::CORE),
             'v2' => $check([...self::V2, self::SETTINGS_VIEW => self::SETTINGS_VIEW_COLUMNS]),
+            'v3' => $check([...self::V3, self::MEDIA_VIEW => self::MEDIA_VIEW_COLUMNS]),
         ];
     }
 }

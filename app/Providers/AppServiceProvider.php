@@ -6,6 +6,7 @@ namespace App\Providers;
 
 use App\Modules\Cms\CmsFeatures;
 use App\Modules\PublicApi\ContentRepository;
+use App\Modules\PublicApi\MediaLibrary;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -16,6 +17,8 @@ class AppServiceProvider extends ServiceProvider
         $this->app->scoped(ContentRepository::class);
         // Which CMS schema (v1 / v2) we're reading, checked once per request.
         $this->app->scoped(CmsFeatures::class);
+        // Media library ids → public URLs, memoised per request.
+        $this->app->scoped(MediaLibrary::class);
     }
 
     public function boot(): void

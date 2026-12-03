@@ -27,6 +27,12 @@ function cmsV1(): bool
     return CmsSchema::version() === 'v1';
 }
 
+/** True below the live CMS schema (v1 or v2): the C100/C101 columns and the media view are missing. */
+function cmsBelowV3(): bool
+{
+    return CmsSchema::version() !== 'v3';
+}
+
 function cms(): Connection
 {
     return DB::connection('cms');

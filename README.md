@@ -90,37 +90,39 @@ MYSQL_IT_HOST=127.0.0.1 MYSQL_IT_PORT=33068 MYSQL_IT_PASSWORD=root-local-only ph
 
 ## DevOps checklist
 
-- [ ] Confirm the production engine and version: `SELECT VERSION();` should start with `8.0`.
-      (Many cPanel servers run MariaDB instead. The same statements exist there, but only MySQL 8.0 is tested.)
-- [ ] Create the read-only user from `php artisan site:grants-sql` with a strong password; host `localhost`
-      if this app runs on the same server.
-- [ ] As that user: `SELECT @@session.transaction_read_only;` after connecting through the app returns `1`
+- [ ] Confirm the production engine and version: `SELECT VERSION();` should start with `8.0` (MySQL 8+,
+      the engine this app is built and tested for).
+- [ ] **Pick the setup that fits the hosting** (`php artisan site:grants-sql --help`):
+  - **Own server / root access** (`--mode=grants`, default): a MySQL admin creates the read-only user with
+    column-level grants, the settings view and the public-media view. Host `localhost` if this app runs
+    on the same server.
+  - **Shared cPanel** (`--mode=views --views-database=<account>_publicsite`): cPanel accounts can't
+    `CREATE USER` or `GRANT` by SQL. Instead: create a second database in cPanel and add the CMS's
+    database user to it; run the printed `CREATE VIEW` statements in phpMyAdmin **as the CMS's user**;
+    create a new cPanel user for this app and add it to the second database **only**, with **SELECT
+    only**. Each view holds only the columns we read and only public rows (no drafts, no private
+    media, 4 settings groups). Tested on MySQL 8 by `RealMysqlReadOnlyTest` (cPanel-style privileges).
+  - Either way: **re-run `site:grants-sql` after every update of this app** (new columns need new
+    grants or views; `site:check-cms-schema` says which are missing).
+- [ ] As the app: `SELECT @@session.transaction_read_only;` returns `1`
       (`php artisan tinker --execute='dump(DB::connection("cms")->selectOne("select @@session.transaction_read_only v"));'`).
-- [ ] `php artisan site:check-cms-schema --require-v2` passes on the server (on a CMS not yet upgraded,
-      without `--require-v2`: it then lists the v2 features that are off). **Re-run `site:grants-sql`
-      after every update of this app**: new columns need new grants, and the check says which are missing.
-- [ ] **Request to the CMS owner — public-media view.** Media library pictures (`m_…` ids) come back
-      `null` because resolving them needs storage keys, which would also expose private files. Ask the
-      CMS owner (or their DBA) to create this view in the CMS database and grant it to our user; once it
-      exists we'll read pictures from it (no other change on their side):
+- [ ] `php artisan site:check-cms-schema --require-v3` passes on the server. It prints the schema level
+      (v1 original, v2 = 2026-12-01 upgrade, v3 = the live CMS with albums, video length/platform, image
+      sizes and the media view) and lists any feature that is off.
+- [ ] **Public media** (both setups create the `public_site_media` view): set `SITE_MEDIA_BASE_URL` to
+      the CMS's public media address (its `AWS_URL`, `https://…`, no trailing path). Without it every
+      media library picture or file comes back `null`. The view has only public, non-video files whose
+      key starts with `public/`; their size comes from `w`/`h` (fallback: `dims`, e.g. `2048x1376`):
 
       ```sql
-      -- Public images only: id, storage key (the public URL is the public bucket's address + key), size.
       CREATE OR REPLACE ALGORITHM=MERGE SQL SECURITY DEFINER VIEW `cms_government`.`public_site_media` AS
-      SELECT `id`,
-             `object_key` AS `storage_key`,
-             CAST(NULLIF(SUBSTRING_INDEX(REPLACE(`dims`, '×', 'x'), 'x',  1), '') AS UNSIGNED) AS `width`,
-             CAST(NULLIF(SUBSTRING_INDEX(REPLACE(`dims`, '×', 'x'), 'x', -1), '') AS UNSIGNED) AS `height`,
-             `updated_at`
+      SELECT `id`, `kind`, `object_key` AS `storage_key`,
+             COALESCE(`w`, CAST(NULLIF(SUBSTRING_INDEX(REPLACE(`dims`, '×', 'x'), 'x',  1), '') AS UNSIGNED)) AS `width`,
+             COALESCE(`h`, CAST(NULLIF(SUBSTRING_INDEX(REPLACE(`dims`, '×', 'x'), 'x', -1), '') AS UNSIGNED)) AS `height`,
+             `original_filename` AS `name`, `size_label` AS `size`, `updated_at`
       FROM `cms_government`.`media_assets`
-      WHERE `visibility` = 'public' AND `kind` = 'image'
-        AND `disk` = 'r2_public' AND `object_key` IS NOT NULL AND `object_key` <> '';
-      GRANT SELECT (`id`, `storage_key`, `width`, `height`, `updated_at`)
-        ON `cms_government`.`public_site_media` TO 'public_site_ro'@'localhost';
+      WHERE `visibility` = 'public' AND `kind` <> 'video' AND `object_key` IS NOT NULL AND `object_key` LIKE 'public/%';
       ```
-
-      Also tell us the public bucket's address (the CMS's `AWS_URL`, e.g. `https://media.example.gov.iq`)
-      and confirm the `dims` format (`2048x1376`).
 - [ ] Set `CLOUDFLARE_PAGES_DEPLOY_HOOK`, add the cron line below, run `php artisan site:watch-changes` once (`initialized`).
 - [ ] Point the API subdomain's document root at `public/`; keep `.env`, `storage/`, `vendor/` outside `public_html`.
       (If the whole project does end up in the web root, the root `.htaccess` sends everything to
@@ -193,7 +195,7 @@ Read from `cms-backend` (v1 on 2026-12-01, v2 `04099b0` on 2026-12-02); the CMS 
 | Coalescing drops a publish within 15 s of another | Watcher never drops a change |
 | Slugs optional, per language, Arabic allowed, unique per type only | Normalised in the API (contract) |
 | `fields_json` (visit place/party, decision number/kind, announcement level) is free-form | Normalised in the API, unknown → `null` |
-| `art`/`portrait` can be a placeholder name, an https URL or a media id (v2) | Name → `art`, checked https URL → `image`, media id → `null` (public-media view requested) |
+| `art`/`portrait` can be a placeholder name, an https URL or a media id (v2) | Name → `art`, checked https URL → `image`, media id → public URL + size through the `public_site_media` view (`null` without it) |
 | Re-edited approved translations keep their last approved text only in a snapshot (v2) | Snapshot served, never the draft |
 | Settings table mixes public groups with the SMTP password/host (v2) | Only a filtered view is granted |
 | Its redirect check accepts `//host` (v2) | Bad redirects dropped |

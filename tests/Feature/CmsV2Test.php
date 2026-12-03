@@ -246,7 +246,7 @@ it('serves the published info pages, whitelisted field by field', function () {
         ->and(json_encode($citizen))->not->toContain('hackerField')->not->toContain('DRAFT');
 
     expect(array_column($this->getJson('/api/v1/pages/faq')->json('items'), 'id'))->toBe(['q1']);
-    expect($this->getJson('/api/v1/pages/media-kit')->json('blocks.0'))->toMatchArray(['id' => 'logo', 'files' => null]);
+    expect($this->getJson('/api/v1/pages/media-kit')->json('blocks.0'))->toMatchArray(['id' => 'logo', 'files' => []]);
     $this->getJson('/api/v1/pages/accessibility')->assertNotFound();
 });
 
@@ -313,7 +313,7 @@ it('on the original CMS schema, the v2 parts are simply empty', function () {
 
 it('on the v2 schema, check-cms-schema reports everything readable', function () {
     v2Only($this);
-    $this->artisan('site:check-cms-schema', ['--require-v2' => true])->expectsOutputToContain('CMS schema v2')->assertSuccessful();
+    $this->artisan('site:check-cms-schema', ['--require-v2' => true])->expectsOutputToContain(cmsBelowV3() ? 'CMS schema v2' : 'CMS schema v3')->assertSuccessful();
     // DB used: the facade is referenced so static analysers keep the import.
     expect(DB::connection('cms')->getDriverName())->toBeString();
 });

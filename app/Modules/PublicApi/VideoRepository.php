@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\PublicApi;
 
+use App\Modules\Cms\CmsFeatures;
 use App\Modules\Cms\PublicVisibility as V;
 use App\Modules\PublicApi\Support\Media;
 use App\Modules\PublicApi\Support\Text;
@@ -52,10 +53,12 @@ final class VideoRepository
             ->join('media_assets', 'media_assets.id', '=', 'media_videos.media_id')
             ->where('media_assets.kind', 'video')
             ->where('media_assets.visibility', 'public');
-        $rows = $scope($query)->get(self::COLUMNS);
+        $details = app(CmsFeatures::class)->videoDetails();
+        $rows = $scope($query)->get([...self::COLUMNS, ...($details ? ['media_videos.length', 'media_videos.platform'] : [])]);
         if ($rows->isEmpty()) {
             return [];
         }
+        app(MediaLibrary::class)->prefetch($rows->pluck('art')->all());
 
         $captions = [];
         foreach (V::db()->table('media_captions')->whereIn('media_id', $rows->pluck('media_id'))->get(['media_id', 'lang', 'vtt_content']) as $row) {
@@ -67,8 +70,14 @@ final class VideoRepository
 
         $out = [];
         foreach ($rows as $row) {
-            $link = ($row->oembed_status === 'ready' ? VideoLink::rumble($row->embed_url, $row->source_url) : null)
-                ?? VideoLink::facebook($row->source_url);
+            // The CMS's platform (v3) only picks which rule applies; the link itself is always checked.
+            $platform = $row->platform ?? null;
+            $link = match (true) {
+                $platform === 'facebook' => VideoLink::facebookAny($row->source_url),
+                $platform === 'rumble' => $row->oembed_status === 'ready' ? VideoLink::rumble($row->embed_url, $row->source_url) : null,
+                default => ($row->oembed_status === 'ready' ? VideoLink::rumble($row->embed_url, $row->source_url) : null)
+                    ?? VideoLink::facebookAny($row->source_url),
+            };
             if ($link === null) {
                 continue; // not ready, or a link we don't serve (other host, YouTube, someone else's page…)
             }
@@ -85,8 +94,8 @@ final class VideoRepository
                 'rumbleId' => $link['rumbleId'] ?? null,
                 'art' => $ref['art'],
                 'cover' => $ref['image'],
-                // Not stored by the CMS yet (CMS contract C101 has `length`).
-                'length' => null,
+                // CMS C101 (v3): "m:ss" or "h:mm:ss"; anything else null.
+                'length' => is_string($row->length ?? null) && preg_match('/^(\d{1,2}:)?[0-5]?\d:[0-5]\d$/', $row->length) ? $row->length : null,
                 'captions' => $tracks,
                 'transcript' => Text::fromColumns($row, 'transcript'),
             ];

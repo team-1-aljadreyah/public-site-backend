@@ -129,6 +129,11 @@ final class ChangeFingerprint
                 ->map(static fn ($r) => sha1((string) json_encode((array) $r)))->all();
             $parts['redirects'] = sha1((string) json_encode($db->table('seo_redirects')->orderBy('from_path')->get(['from_path', 'to_path', 'code'])->all()));
         }
+        if ($f->mediaLibrary()) {
+            // A replaced picture or file keeps its id: its key, size or name change.
+            $parts['mediaLibrary'] = sha1((string) json_encode($db->table(CmsTables::MEDIA_VIEW)->orderBy('id')
+                ->get(['id', 'storage_key', 'width', 'height', 'name', 'size', 'updated_at'])->all()));
+        }
         if ($f->settings()) {
             $parts['settings'] = $db->table(CmsTables::SETTINGS_VIEW)->orderBy('group_key')->get(['group_key', 'value_json'])
                 ->map(static fn ($r) => [$r->group_key, sha1((string) $r->value_json)])->all();

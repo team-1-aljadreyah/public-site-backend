@@ -140,12 +140,13 @@ A CMS picture reference (`art`, a video cover, a portrait, the share image) is o
 |---|---|---|
 | A drawn placeholder name (`podium, meeting, river, arches, document, lattice`) | the name | `null` |
 | An `https://` URL | `null` | `{ src, width: null, height: null }` |
-| A media library id (`m_…`) | `null` | `null` for now |
+| A media library id (`m_…`) | `null` | `{ src, width, height }`: the public file with its real size |
 
-Media library pictures need their public URL, width and height, which the CMS keeps next to private
-files' locations. Until the CMS owner provides a view of **public** media only (requested, §7), media
-ids give `null` and `width`/`height` are `null`. Render the image when there is one, else the `art`
-drawing, else a neutral placeholder.
+Media library pictures are read through a view of **public** media only (`public_site_media`, never a
+private file's location) and the CMS's public media address (`SITE_MEDIA_BASE_URL`, the CMS's
+`AWS_URL`). A private, unknown or video id, or a missing view or address, gives `null`. `width`/`height`
+can still be `null` for an `https://` picture or an old upload without a size. Render the image when
+there is one, else the `art` drawing, else a neutral placeholder.
 
 ## 3. Endpoints
 
@@ -184,7 +185,7 @@ type ContentItem = {
   noindex: boolean;                // v2: keep out of search engines and the sitemap; still shown
   art: string | null;              // placeholder drawing (§2.3)
   cover: Image | null;             // the cover image (§2.3)
-  photos: Image[];                 // the album after the cover, in order (CMS C100): [] until the CMS stores albums
+  photos: Image[];                 // the album after the cover, in order (CMS C100): public pictures only, at most 30
   texts: Record<Lang, Texts | null>;   // ar always; others null when not public
   fields: Fields;                  // per type, below
   files: { name: string; kind: string | null; size: string | null; url: null }[];   // url: not in the CMS yet
@@ -219,7 +220,7 @@ type Video = {
   embedUrl: string | null;                    // rumble only: https://rumble.com/embed/<id>/
   rumbleId: string | null;
   art: string | null; cover: Image | null;    // the cover (§2.3)
-  length: string | null;                      // "m:ss" (CMS C101): null until the CMS stores it
+  length: string | null;                      // "m:ss" or "h:mm:ss" (CMS C101); null when unknown
   captions: Record<Lang, Cue[] | null>;       // one track per language, from the CMS's WebVTT
   transcript: L;
 };
@@ -229,10 +230,13 @@ type VideoOf = { contentSlug: string | null; type: CmsType | null; publishAt: st
 - **Rumble**: only when the CMS has verified the embed address. Build the player only from `rumbleId`.
 - **Facebook** (spec §4, CMS C101): only videos of the office's own page, stored as
   `https://www.facebook.com/<office page>/videos/<digits>`. Reel links
-  (`https://www.facebook.com/reel/<digits>`) are returned only if the backend allows them
-  (`SITE_FACEBOOK_REELS`, off by default), because a reel address doesn't say which page it belongs to.
-  Everything else (other pages, `fb.watch`, `m.`/`web.` hosts, `watch?v=`, share links, query strings)
-  is refused. The site builds Facebook's player itself, after a click, from `url`.
+  (`https://www.facebook.com/reel/<digits>`) and `https://www.facebook.com/watch/?v=<digits>` are
+  returned only if the backend allows them (`SITE_FACEBOOK_REELS`, off by default), because neither
+  address says which page it belongs to. Everything else (other pages, `fb.watch`, `m.`/`web.` hosts,
+  `/share/v|r/…` links, other query strings) is refused: `fb.watch` and share links are redirects to
+  content we can't check. The CMS accepts all of these (§6), so a video it shows may be missing here.
+  The site builds Facebook's player itself, after a click, from `url`.
+- The CMS's `platform` only picks which rule applies; the address itself is always checked.
 - YouTube is never returned.
 
 ### 3.4 `GET /site`
@@ -266,7 +270,7 @@ type Site = {
   never show the Arabic label in another language's menu (CMS C28).
 - The CMS server accepts social platforms `facebook, x, instagram, telegram` today; `tiktok` and
   `threads` (C102) appear as soon as it stores them.
-- `shareImage` is a media id in the CMS: `null` until the public-media view exists (§2.3).
+- `shareImage`: a media library picture (§2.3), or `null`.
 
 ### 3.5 `GET /homepage` → `{ blocks: Block[] }`
 
@@ -325,7 +329,7 @@ type ProgrammeFile = { id: string; slug: string | null;
 |---|---|---|
 | `citizen-affairs` | CMS (v2) | `{ intro: L; channels: { key: "email" \| "hotline" \| "whatsapp" \| "visit"; value: string \| null; note: L }[]; conditions: L[] }`: visible channels only, values checked |
 | `faq` | CMS (v2) | `{ items: { id: string \| null; topic: "petitions" \| "media" \| "documents" \| "site"; q: L; a: L }[] }`: in the CMS's order |
-| `media-kit` | CMS (v2) | `{ intro: L; usage: L; blocks: { id; title: L; text: L; files: null }[]; contact: { email; phone; note: L } }`: `files` null until the public-media view |
+| `media-kit` | CMS (v2) | `{ intro: L; usage: L; blocks: { id; title: L; text: L; files: { name; kind; size: string \| null; url }[] }[]; contact: { email; phone; note: L } }`: public files only (at most 6 per block); unresolvable ones left out |
 | `accessibility` | CMS (v2) | `{ commitment: L; supports: L[]; limitations: L[]; reviewed: string \| null }` |
 | `biography` | CMS (the approved person set in this repo's `settings.json`) | `{ name: L; title: L \| null; portrait: Image \| null; website; bio: L; entries: { title: L; body: L; start; end; startYear: number; endYear: number \| null }[] }`: newest first |
 | any other (`about`, `privacy`, `structure`, `gov-links`…) | a file in this repo | `{ title: L; body: Record<Lang, Doc \| null>; items?: … }` |
@@ -340,8 +344,7 @@ type Downloads = { categories: { key: string; label: L }[]; topics: { key: strin
   files: { id: string; title: L; category: string; topic: string; type: "pdf" | "docx" | "xlsx"; size: string; date: string; url: string }[] };
 ```
 
-Each content item with photos is also an album of the site's photo library (CMS C100), once the CMS
-stores albums.
+Each content item with `photos` is also an album of the site's photo library (CMS C100).
 
 ## 4. Slugs
 
@@ -365,12 +368,17 @@ agree which scheme the URLs use (§7).
 
 ## 6. Open points and decisions
 
-1. **Media library pictures**: media ids → `null` until the CMS owner creates the `public_site_media`
-   view (README, DevOps checklist). Then they become `Image` with real width and height.
-2. **Facebook reels** (`/reel/<id>`): off by default (owner not checkable). The team decides; DevOps then
-   sets `SITE_FACEBOOK_REELS=true`. `SITE_FACEBOOK_PAGES` lists the office's page handle(s).
-3. **Not in the CMS server yet** (in the CMS contract): albums (`photos`, C100), Facebook videos and video
-   `length` (C101), TikTok/Threads (C102), a decision's `kind`, file URLs. Empty until the CMS stores them.
+1. **Media library pictures**: the `public_site_media` view and `SITE_MEDIA_BASE_URL` are not on the live
+   server yet (README, DevOps checklist). Until then media ids → `null`.
+2. **Facebook reels and `watch/?v=`**: off by default (owner not checkable from the address). The CMS
+   accepts `/reel/`, `/<page>/videos/`, `/watch/?v=`, `/share/v|r/` and `fb.watch`; this API serves only
+   the office page's `/videos/` links, plus reels and `watch/?v=` if the team switches
+   `SITE_FACEBOOK_REELS=true`. `fb.watch` and share links stay refused. `SITE_FACEBOOK_PAGES` lists the
+   office's page handle(s).
+3. **Live columns not in the `cms-backend` repo yet**: `content_items.photos_json` (C100),
+   `media_videos.length`/`platform` (C101) and `media_assets.w`/`h` exist on the live database but not
+   in the repo's migrations; their types are taken from the CMS owner's note. TikTok/Threads (C102), a
+   decision's `kind` and URLs in `files_json` are still not stored.
 4. **Slugs**: one slug per item (here) vs per-language slugs (CMS C79 redirects).
 5. Pages kept as files here: the exact fields of `about`, `structure`, `gov-links`, `privacy`.
 6. Category pages: links to a category have `href: null` until the site has category pages.
@@ -386,7 +394,11 @@ agree which scheme the URLs use (§7).
   (one build after a minute of quiet, at most every 10 minutes).
 - **Base URL and Swagger**: `https://<api-host>/api/v1`; OpenAPI file `docs/openapi.yaml`.
 - **File limits** for petitions: [forms-design.md](forms-design.md).
-- **Requests**: the `public_site_media` view (README); `kind` for decisions; storing C100/C101/C102.
+- **Requests**: run `site:grants-sql` (grants, or views on shared cPanel) on the live database, which
+  creates `public_site_settings` and `public_site_media`; send `AWS_URL`; push the migrations for
+  `photos_json`, `length`, `platform`, `w`/`h`; `kind` for decisions; URLs in `files_json`; C102.
+- **Two deploy hooks**: if both the CMS and this backend call the Cloudflare hook, one publish can start
+  two builds. Recommended: keep only this backend's watcher (it covers edits the CMS doesn't signal).
 
 ## 8. Notes for the frontend developer
 

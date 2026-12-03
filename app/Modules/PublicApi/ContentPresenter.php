@@ -30,8 +30,8 @@ final class ContentPresenter
             'noindex' => $r['noindex'],
             'art' => $r['art'],
             'cover' => $r['image'],
-            // The album (CMS contract C100): not stored by the CMS yet.
-            'photos' => [],
+            // The album after the cover (CMS C100), in order; [] until the CMS stores albums and the media view exists.
+            'photos' => $r['photos'],
             'texts' => self::texts($r, false),
             'fields' => (object) $r['fields'],
             'files' => $r['files'],

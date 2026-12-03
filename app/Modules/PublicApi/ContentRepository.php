@@ -145,9 +145,19 @@ final class ContentRepository
 
         $records = [];
         foreach (array_chunk($ids, 500) as $chunk) {
+            $features = app(CmsFeatures::class);
             $items = V::contentItems($now)->whereIn('id', $chunk)
-                ->get(app(CmsFeatures::class)->noindex() ? [...self::ITEM_COLUMNS, 'noindex'] : self::ITEM_COLUMNS)
+                ->get([...self::ITEM_COLUMNS, ...($features->noindex() ? ['noindex'] : []), ...($features->albums() ? ['photos_json'] : [])])
                 ->keyBy('id');
+            // One query for every picture id of this page (covers and albums).
+            $albums = [];
+            foreach ($items as $id => $item) {
+                $albums[$id] = array_values(array_filter(
+                    array_slice((array) Text::json($item->photos_json ?? null, []), 0, 30),
+                    static fn ($m): bool => is_string($m) && MediaLibrary::isId($m)
+                ));
+            }
+            app(MediaLibrary::class)->prefetch([...$items->pluck('art')->all(), ...array_merge([], ...array_values($albums))]);
 
             $texts = [];
             foreach ($db->table('content_translations')->whereIn('content_id', $chunk)->where('lang', V::ORIGINAL_LANG)->get($textColumns) as $row) {
@@ -185,6 +195,10 @@ final class ContentRepository
                     'categoryId' => $item->category_id,
                     ...Media::ref($item->art),
                     'noindex' => (bool) ($item->noindex ?? false),
+                    // The album after the cover (CMS C100): public images only, in the CMS's order.
+                    'photos' => array_values(array_filter(array_map(
+                        static fn (string $m): ?array => app(MediaLibrary::class)->image($m), $albums[$id]
+                    ))),
                     'videoId' => $item->video_id,
                     'date' => $index[$id]['date'],
                     'updated' => Text::iso($item->updated_at),

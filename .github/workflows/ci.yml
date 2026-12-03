@@ -15,7 +15,7 @@ jobs:
       fail-fast: false
       matrix:
         # The CMS's original schema and its 2026-12-01 upgrade.
-        cms-schema: [v1, v2]
+        cms-schema: [v1, v2, v3]
     name: test (CMS schema ${{ matrix.cms-schema }})
     services:
       mysql:

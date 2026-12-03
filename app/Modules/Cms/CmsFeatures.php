@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Cms;
 
+use App\Modules\PublicApi\MediaLibrary;
 use Illuminate\Support\Facades\Schema;
 use Throwable;
 
@@ -54,6 +55,27 @@ final class CmsFeatures
         return $this->table(CmsTables::SETTINGS_VIEW);
     }
 
+    /** v3, CMS C100: content_items.photos_json (the album's media ids, in order). */
+    public function albums(): bool
+    {
+        return $this->columns('content_items', ['photos_json']);
+    }
+
+    /** v3, CMS C101: media_videos.length and .platform. */
+    public function videoDetails(): bool
+    {
+        return $this->columns('media_videos', ['length', 'platform']);
+    }
+
+    /**
+     * The public_site_media view (created by `site:grants-sql`) AND the public media address
+     * (SITE_MEDIA_BASE_URL, the CMS's AWS_URL): media library ids become real image URLs.
+     */
+    public function mediaLibrary(): bool
+    {
+        return $this->table(CmsTables::MEDIA_VIEW) && MediaLibrary::baseUrl() !== null;
+    }
+
     /** @return array<string, bool> feature => on */
     public function all(): array
     {
@@ -64,6 +86,9 @@ final class CmsFeatures
             'info pages' => $this->infoPages(),
             'seo' => $this->seo(),
             'settings' => $this->settings(),
+            'albums' => $this->albums(),
+            'video length/platform' => $this->videoDetails(),
+            'media library' => $this->mediaLibrary(),
         ];
     }
 
