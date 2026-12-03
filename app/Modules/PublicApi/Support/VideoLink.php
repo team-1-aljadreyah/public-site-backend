@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\PublicApi\Support;
 
+use App\Modules\PublicApi\FacebookPages;
+
 /**
  * Which video links may reach the site (CMS decisions C22, C34, C101):
  *
@@ -51,12 +53,8 @@ final class VideoLink
 
         // /<page>/videos/<digits>, or /<page>/videos/<title>/<digits> (the CMS accepts both).
         if (preg_match('#^([A-Za-z0-9.]{1,100})/videos/(?:[\w.-]{1,200}/)?(\d{1,25})$#', $path, $v)) {
-            $pages = array_filter(array_map(
-                static fn (string $p): string => strtolower(trim($p)),
-                explode(',', (string) config('site.facebook_pages', ''))
-            ));
-
-            return in_array(strtolower($v[1]), $pages, true)
+            // The office's page: from the CMS's social menu and/or SITE_FACEBOOK_PAGES.
+            return in_array(strtolower($v[1]), app(FacebookPages::class)->all(), true)
                 ? ['platform' => 'facebook', 'url' => "https://www.facebook.com/{$v[1]}/videos/{$v[2]}"]
                 : null;
         }

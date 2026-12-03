@@ -252,7 +252,7 @@ type Video = {
 ```
 
 - **Rumble**: only when the CMS has verified the embed address. Build the player only from `rumbleId`.
-- **Facebook** (spec §4, CMS C101): only videos of the office's own page (`SITE_FACEBOOK_PAGES`):
+- **Facebook** (spec §4, CMS C101): only videos of the office's own page (the Facebook link in the CMS's live social menu, plus `SITE_FACEBOOK_PAGES`):
   `https://www.facebook.com/<office page>/videos/<digits>`, also as the CMS stores it with a title
   segment (`/videos/<title>/<digits>`), tracking query strings or an `m.`/`web.` host; `url` is always
   returned clean as `https://www.facebook.com/<page>/videos/<digits>`. Reel links (`/reel/<digits>`)
@@ -445,7 +445,7 @@ file field `files[]` (repeated); a field named `files` keeps only the last file.
 2. **Facebook (team decision)**: reels and `watch/?v=` are off by default (their page can't be checked
    from the address): DevOps sets `SITE_FACEBOOK_REELS=true` if the team accepts them. `fb.watch` and
    `/share/v|r/` links stay refused: accepting them would mean trusting any Facebook video, not only the
-   office's. `SITE_FACEBOOK_PAGES` must list the office's page handle(s), or no Facebook video shows.
+   office's. The office's page comes from the Facebook link in the CMS's live social menu (plus `SITE_FACEBOOK_PAGES`); with neither, no Facebook video shows.
 3. **CMS columns**: `content_items.photos_json` (C100), `media_videos.platform`/`length` (C101) and
    `media_assets.w`/`h` are in cms-backend's migration `2026_12_03_000001` and on the live database.
    Still not stored: TikTok/Threads (C102) and a decision's `kind`.

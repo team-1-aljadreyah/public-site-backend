@@ -7,6 +7,7 @@ declare(strict_types=1);
 | YouTube refused everywhere, library videos, social links, biography page, programme icons.
 */
 
+use App\Modules\PublicApi\FacebookPages;
 use App\Modules\PublicApi\Support\Safe;
 use App\Modules\PublicApi\Support\VideoLink;
 use Illuminate\Support\Carbon;
@@ -189,4 +190,42 @@ it('keeps the extended programme icon set', function () {
     cms()->table('programme_file_versions')->insert(['programme_id' => 'pf_1', 'version_type' => 'live', 'slug' => 'health', 'icon' => 'health', 'stage' => 'planning']);
 
     expect($this->getJson('/api/v1/public/programme')->json('files.0.icon'))->toBe('health');
+});
+
+// ---------------------------------------------------------------- the office's Facebook page from the CMS
+
+it('takes the office Facebook page from the CMS social menu, so nothing has to be set', function () {
+    config(['site.facebook_pages' => '']);
+    cms()->table('menu_versions')->insert([
+        ['menu_key' => 'social', 'version_type' => 'live', 'snapshot_json' => json_encode([
+            ['id' => 's1', 'label' => ['ar' => '@office'], 'platform' => 'facebook', 'target' => ['kind' => 'url', 'url' => 'https://www.facebook.com/OfficePage/']],
+            ['id' => 's2', 'label' => ['ar' => 'x'], 'platform' => 'x', 'target' => ['kind' => 'url', 'url' => 'https://www.facebook.com/notfacebookitem']],
+        ])],
+        // A draft menu never counts.
+        ['menu_key' => 'social', 'version_type' => 'draft', 'snapshot_json' => json_encode([
+            ['id' => 's9', 'label' => ['ar' => 'x'], 'platform' => 'facebook', 'target' => ['kind' => 'url', 'url' => 'https://www.facebook.com/draftpage']],
+        ])],
+    ]);
+    libraryVideo('m_ok', 'https://www.facebook.com/officepage/videos/42');
+    libraryVideo('m_x', 'https://www.facebook.com/notfacebookitem/videos/43');
+    libraryVideo('m_draft', 'https://www.facebook.com/draftpage/videos/44');
+    libraryVideo('m_other', 'https://www.facebook.com/otherpage/videos/45');
+
+    $ids = collect($this->getJson('/api/v1/public/videos')->assertOk()->json('videos'))->pluck('id')->all();
+
+    expect($ids)->toBe(['m_ok']);
+});
+
+it('also accepts SITE_FACEBOOK_PAGES, and reads only real page names from a social link', function () {
+    config(['site.facebook_pages' => '123456789']);
+    cms()->table('menu_versions')->insert(['menu_key' => 'social', 'version_type' => 'live', 'snapshot_json' => json_encode([
+        ['id' => 's1', 'label' => ['ar' => 'x'], 'platform' => 'facebook', 'target' => ['kind' => 'url', 'url' => 'https://www.facebook.com/watch']],
+    ])]);
+
+    expect(app(FacebookPages::class)->all())->toBe(['123456789'])
+        ->and(FacebookPages::fromUrl('https://www.facebook.com/profile.php?id=987'))->toBe('987')
+        ->and(FacebookPages::fromUrl('https://facebook.com/Office.Page?ref=x'))->toBe('office.page')
+        ->and(FacebookPages::fromUrl('https://www.facebook.com/share/v/abc'))->toBeNull()
+        ->and(FacebookPages::fromUrl('https://www.facebook.com.evil.example/office'))->toBeNull()
+        ->and(FacebookPages::fromUrl('https://www.facebook.com/groups'))->toBeNull();
 });

@@ -6,6 +6,7 @@ namespace App\Providers;
 
 use App\Modules\Cms\CmsFeatures;
 use App\Modules\PublicApi\ContentRepository;
+use App\Modules\PublicApi\FacebookPages;
 use App\Modules\PublicApi\MediaLibrary;
 use Illuminate\Support\ServiceProvider;
 
@@ -19,6 +20,7 @@ class AppServiceProvider extends ServiceProvider
         $this->app->scoped(CmsFeatures::class);
         // Media library ids → public URLs, memoised per request.
         $this->app->scoped(MediaLibrary::class);
+        $this->app->scoped(FacebookPages::class);
     }
 
     public function boot(): void

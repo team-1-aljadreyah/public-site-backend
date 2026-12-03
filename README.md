@@ -176,8 +176,9 @@ MYSQL_IT_HOST=127.0.0.1 MYSQL_IT_PORT=33068 MYSQL_IT_PASSWORD=root-local-only ph
 - [ ] PHP limits for petitions (MultiPHP INI Editor): `upload_max_filesize = 5M`, `post_max_size = 16M`,
       `max_file_uploads = 5` or more, `file_uploads = On`. Uploads live only in PHP's temp folder for the
       request; nothing is kept. The per-IP form limits need the real client IP (see the proxy item above).
-- [ ] Set `SITE_FACEBOOK_PAGES` to the office's Facebook page handle(s) (e.g. `alkhazaliofc`): only that
-      page's videos are served. Leave `SITE_FACEBOOK_REELS=false` unless the team decides to accept reel
+- [ ] Facebook videos: only the office's own page's videos are served. The page is taken from the
+      Facebook link in the CMS's live **social** menu, so nothing has to be set; `SITE_FACEBOOK_PAGES`
+      (comma-separated) adds more, e.g. the page's number if its video links use it. Leave `SITE_FACEBOOK_REELS=false` unless the team decides to accept reel
       links (a reel address doesn't say which page it belongs to).
 - [ ] Set `biographyPersonCode` in `content/settings.json` (by pull request) to the CMS code (`P-…`) of the
       person whose approved record is the biography page.
