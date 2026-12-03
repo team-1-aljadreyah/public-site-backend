@@ -255,7 +255,7 @@ components:
       oneOf: [{ type: boolean, const: true }, { type: string, enum: ['true', '1', 'on'] }]
     Turnstile:
       type: string
-      description: The Cloudflare Turnstile token. Widget action must be "contact", "petition" or "newsletter" to match the form.
+      description: The Cloudflare Turnstile token (widget action "contact", "petition" or "newsletter"). Required only while the backend has Turnstile switched on (FORMS_TURNSTILE_ENABLED); when off it is ignored.
 paths:
   /health:
     get:
@@ -417,7 +417,7 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [name, email, subject, message, agree, turnstile]
+              required: [name, email, subject, message, agree]
               properties:
                 name: { type: string, minLength: 2, maxLength: 100 }
                 email: { type: string, maxLength: 191, format: email }
@@ -445,7 +445,7 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [name, phone, governorate, kind, subject, text, agree, turnstile]
+              required: [name, phone, governorate, kind, subject, text, agree]
               properties:
                 name: { type: string, minLength: 2, maxLength: 100 }
                 phone: { type: string, description: 'Iraqi mobile: 07XXXXXXXXX (+964 / 00964 accepted).' }
@@ -481,7 +481,7 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [email, turnstile]
+              required: [email]
               properties:
                 email: { type: string, maxLength: 191, format: email }
                 lang: { $ref: '#/components/schemas/Lang' }

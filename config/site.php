@@ -37,6 +37,9 @@ return [
     'forms' => [
         'intake_url' => env('FORMS_INTAKE_URL'),          // https://<cms-api-host> (…/internal/intake/{kind} is added)
         'intake_key' => env('FORMS_INTAKE_KEY'),          // shared HMAC key, at least 32 characters
+        // Cloudflare Turnstile on contact, petitions and newsletter sign-up. On unless switched off
+        // explicitly (FORMS_TURNSTILE_ENABLED=false); the other limits stay either way.
+        'turnstile_enabled' => env('FORMS_TURNSTILE_ENABLED', true) !== false,
         'turnstile_secret' => env('TURNSTILE_SECRET_KEY'),
         // The site's exact https origins (comma-separated): CORS, the Origin check and Turnstile's hostname.
         'origins' => env('FORMS_ALLOWED_ORIGINS', 'https://mp.ama8.uk'),

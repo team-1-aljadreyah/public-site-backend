@@ -18,6 +18,12 @@ final class Turnstile
 {
     public const VERIFY_URL = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
 
+    /** Off only when FORMS_TURNSTILE_ENABLED=false. */
+    public static function enabled(): bool
+    {
+        return config('site.forms.turnstile_enabled', true) !== false;
+    }
+
     public static function secret(): ?string
     {
         $secret = trim((string) config('site.forms.turnstile_secret', ''));

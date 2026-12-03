@@ -423,7 +423,7 @@ Details: [forms-design.md](forms-design.md); the CMS side: [intake-contract.md](
 | `governorate`, `kind`, `subject` (contact), `lang` | one of the keys above | `required`, `invalid` |
 | `agree` | `true` (multipart `"true"`, `"1"` or `"on"`) | `required` |
 | `files[]` | **at most 5 files, each ≤ 5 MB, ≤ 15 MB together; PDF, JPEG, PNG or WebP** (checked by content, not name); PDFs with scripts, launch actions or embedded files refused | `tooMany`, `tooBig`, `badType` |
-| `turnstile` | the Turnstile token; widget `action` must be `contact`, `petition` or `newsletter` | `required`, `captcha` |
+| `turnstile` | the Turnstile token; widget `action` must be `contact`, `petition` or `newsletter`. **Currently switched off** on the backend (`FORMS_TURNSTILE_ENABLED=false`): not needed, ignored if sent. When switched on it is required. | `required`, `captcha` |
 | any other field | refused | `unknown` |
 
 Other answers: `403` (not from the site's origin), `413` (petition request over 16 MB, others 32 KB),

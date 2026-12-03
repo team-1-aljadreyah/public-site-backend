@@ -89,14 +89,22 @@ final class FormsController extends Controller
     /** 503 until the CMS intake (and, for forms people fill in, Turnstile) is configured. */
     private function available(bool $turnstile): void
     {
-        if (! Intake::configured() || FormGuard::origins() === [] || ($turnstile && Turnstile::secret() === null)) {
+        if (! Intake::configured() || FormGuard::origins() === [] || ($turnstile && Turnstile::enabled() && Turnstile::secret() === null)) {
             throw Intake::notAvailable();
         }
     }
 
-    /** Field errors and the Turnstile token first (422), then Turnstile itself. */
+    /** Field errors and the Turnstile token first (422), then Turnstile itself (unless switched off). */
     private function human(Request $request, string $action, array $errors): void
     {
+        if (! Turnstile::enabled()) {
+            // A token the site still sends is accepted and ignored.
+            if ($errors !== []) {
+                throw ApiException::validation('Validation failed.', $errors);
+            }
+
+            return;
+        }
         $token = FormRules::turnstile($request, $errors);
         if ($errors !== []) {
             throw ApiException::validation('Validation failed.', $errors);

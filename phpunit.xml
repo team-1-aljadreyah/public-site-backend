@@ -36,6 +36,7 @@
         <env name="FORMS_INTAKE_URL" value=""/>
         <env name="FORMS_INTAKE_KEY" value=""/>
         <env name="TURNSTILE_SECRET_KEY" value=""/>
+        <env name="FORMS_TURNSTILE_ENABLED" value="true"/>
         <env name="FORMS_ALLOWED_ORIGINS" value="https://mp.ama8.uk"/>
         <env name="SITE_FACEBOOK_REELS" value="false"/>
         <env name="DEPLOY_QUIET_SECONDS" value="60"/>

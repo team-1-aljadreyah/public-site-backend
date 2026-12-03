@@ -59,7 +59,9 @@ Unknown fields are refused (`422`). The whole request is capped (petition 16 MB,
 
 ## 4. Anti-abuse
 
-- **Cloudflare Turnstile**, checked on the server for every submission (`siteverify` with the secret from
+- **Cloudflare Turnstile** (switch: `FORMS_TURNSTILE_ENABLED`, on unless set to `false`; switched off for
+  now by the project owner, so the limits below and the Origin check are the only spam protection),
+  checked on the server for every submission (`siteverify` with the secret from
   `.env`, never in the site). Accept only `success`, the expected `hostname` (the site's domain) and
   `action` (`contact` / `petition` / `newsletter`); Cloudflare refuses a token used twice. If Turnstile
   can't be reached, refuse (fail closed) with `503`. Confirm/unsubscribe need no Turnstile: the e-mailed

@@ -160,7 +160,9 @@ MYSQL_IT_HOST=127.0.0.1 MYSQL_IT_PORT=33068 MYSQL_IT_PASSWORD=root-local-only ph
       A build that runs between the two steps fails with `401` and can simply be retried.
 - [ ] **Forms** (they answer `503 "Not available yet"` until this is done): `FORMS_INTAKE_URL` (the CMS's
       base URL, https) and `FORMS_INTAKE_KEY` (≥ 32 characters, `openssl rand -hex 32`, given to the CMS
-      owner by a private channel, never in the site); `TURNSTILE_SECRET_KEY` (Cloudflare → Turnstile;
+      owner by a private channel, never in the site); Turnstile: `FORMS_TURNSTILE_ENABLED=false` turns it off
+      (then no secret is needed; the origin check and the per-IP/phone/e-mail limits remain), otherwise
+      `TURNSTILE_SECRET_KEY` (Cloudflare → Turnstile;
       the **site** key goes to the frontend as `NEXT_PUBLIC_TURNSTILE_SITE_KEY`, with the site's
       hostname(s) in the widget); `FORMS_ALLOWED_ORIGINS=https://mp.ama8.uk` (add the final domain,
       comma-separated, when it exists). Give the CMS owner this server's outgoing IP for the intake's

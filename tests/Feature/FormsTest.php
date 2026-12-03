@@ -408,3 +408,30 @@ it('stores nothing: no database writes, no files kept', function () {
     expect($writes)->toBe(0)
         ->and(collect(File::allFiles(storage_path()))->map->getPathname()->sort()->values()->all())->toBe($before);
 });
+
+// ---------------------------------------------------------------- Turnstile switched off
+
+it('works without Turnstile when it is switched off, and keeps every other gate', function () {
+    config(['site.forms.turnstile_enabled' => false, 'site.forms.turnstile_secret' => '']);
+    Http::fake(['*' => Http::response(['reference' => 'C-2026-000007'], 201)]);
+
+    // No token needed; one the site still sends is ignored. Turnstile is never called.
+    postForm($this, 'contact-messages', contactBody(['turnstile' => null]))->assertStatus(201)->assertJsonPath('reference', 'C-2026-000007');
+    postForm($this, 'contact-messages', contactBody(['email' => 'b@example.com']))->assertStatus(201);
+    Http::assertNotSent(fn (ClientRequest $r) => $r->url() === Turnstile::VERIFY_URL);
+
+    // Still: field checks, origin check, per-e-mail and per-IP limits.
+    postForm($this, 'contact-messages', contactBody(['email' => 'bad']))->assertStatus(422)->assertJsonPath('errors.email', 'badEmail');
+    $this->withHeaders(['Origin' => 'https://evil.example'])->postJson('/api/v1/public/contact-messages', contactBody())->assertStatus(403);
+    foreach (range(1, 3) as $i) {
+        postForm($this, 'contact-messages', contactBody(['email' => "c{$i}@example.com"]));
+    }
+    postForm($this, 'contact-messages', contactBody(['email' => 'd@example.com']))->assertStatus(429);
+});
+
+it('keeps Turnstile on when the switch is missing (fails safe)', function () {
+    config(['site.forms.turnstile_enabled' => null]);
+
+    expect(Turnstile::enabled())->toBeTrue();
+    postForm($this, 'contact-messages', contactBody(['turnstile' => '']))->assertStatus(422)->assertJsonPath('errors.turnstile', 'required');
+});
