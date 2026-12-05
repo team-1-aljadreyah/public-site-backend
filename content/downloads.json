@@ -1,5 +1,140 @@
 {
-    "categories": [],
-    "topics": [],
-    "files": []
+    "categories": [
+        {
+            "key": "directives",
+            "label": {
+                "ar": "التوجيهات والقرارات",
+                "en": "Directives & Decisions",
+                "ku": "ڕێنمایی و بڕیارەکان",
+                "syr": null
+            }
+        },
+        {
+            "key": "circulars",
+            "label": {
+                "ar": "التعميمات الإدارية",
+                "en": "Administrative Circulars",
+                "ku": "گشتاندنە کارگێڕییەکان",
+                "syr": null
+            }
+        },
+        {
+            "key": "reports",
+            "label": {
+                "ar": "تقارير المتابعة والبيانات",
+                "en": "Progress Reports & Data",
+                "ku": "ڕاپۆرتی بەدواداچوون و داتا",
+                "syr": null
+            }
+        },
+        {
+            "key": "templates",
+            "label": {
+                "ar": "النماذج والقوالب الصحفية",
+                "en": "Forms & Press Templates",
+                "ku": "فۆرم و قاڵبە ڕۆژنامەوانییەکان",
+                "syr": null
+            }
+        }
+    ],
+    "topics": [
+        {
+            "key": "services",
+            "label": {
+                "ar": "خدمات المواطنين",
+                "en": "Citizen Services",
+                "ku": "خزمەتگوزاری هاووڵاتیان",
+                "syr": null
+            }
+        },
+        {
+            "key": "administration",
+            "label": {
+                "ar": "الشؤون الإدارية",
+                "en": "Administration",
+                "ku": "کاروباری کارگێڕی",
+                "syr": null
+            }
+        },
+        {
+            "key": "infrastructure",
+            "label": {
+                "ar": "المشاريع والبنى التحتية",
+                "en": "Infrastructure & Projects",
+                "ku": "پڕۆژەکان و ژێرخان",
+                "syr": null
+            }
+        },
+        {
+            "key": "media",
+            "label": {
+                "ar": "الإعلام والتواصل",
+                "en": "Media & Communications",
+                "ku": "ڕاگەیاندن و پەیوەندییەکان",
+                "syr": null
+            }
+        }
+    ],
+    "files": [
+        {
+            "id": "directive-12-2026-citizens-services",
+            "title": {
+                "ar": "التوجيه رقم ١٢ لسنة ٢٠٢٦ بشأن تسريع معاملات المواطنين",
+                "en": "Directive No. 12 of 2026 on Accelerating Citizen Requests",
+                "ku": "ڕێنمایی ژمارە ١٢ی ساڵی ٢٠٢٦ سەبارەت بە خێراکردنی مامەڵەی هاووڵاتیان",
+                "syr": null
+            },
+            "category": "directives",
+            "topic": "services",
+            "type": "pdf",
+            "size": "1 KB",
+            "date": "2026-11-27",
+            "url": "https://storage.ama8.uk/public/2026/12/b3e29c7d-28dd-4556-a93d-29a9c6392cbc.pdf"
+        },
+        {
+            "id": "circular-07-2026-working-hours",
+            "title": {
+                "ar": "التعميم الإداري رقم ٧ لسنة ٢٠٢٦ الخاص بتنظيم ساعات الدوام",
+                "en": "Circular No. 7 of 2026 on Public Service Desk Hours",
+                "ku": "گشتاندنی ژمارە ٧ی ساڵی ٢٠٢٦ تایبەت بە کاتژمێرەکانی دەوامی خزمەتگوزاری",
+                "syr": null
+            },
+            "category": "circulars",
+            "topic": "administration",
+            "type": "pdf",
+            "size": "1 KB",
+            "date": "2026-11-27",
+            "url": "https://storage.ama8.uk/public/2026/12/85bfe064-f43f-4583-9e7a-f3d255c7ae47.pdf"
+        },
+        {
+            "id": "service-projects-progress-q4-2026",
+            "title": {
+                "ar": "جدول متابعة نسب إنجاز مشاريع الخدمات للربع الرابع ٢٠٢٦",
+                "en": "Q4 2026 Public Service Projects Progress Matrix",
+                "ku": "خشتەی بەدواداچوونی ڕێژەی تەواوبوونی پڕۆژە خزمەتگوزارییەکان",
+                "syr": null
+            },
+            "category": "reports",
+            "topic": "infrastructure",
+            "type": "xlsx",
+            "size": "2 KB",
+            "date": "2026-11-27",
+            "url": "https://storage.ama8.uk/public/2026/12/7d487f38-70bf-4139-929f-9f9dd7bbf049.xlsx"
+        },
+        {
+            "id": "press-release-official-template",
+            "title": {
+                "ar": "القالب الرسمي المعتمد للبيانات الصحفية",
+                "en": "Standard Official Press Release Template",
+                "ku": "قاڵبی فەرمی پەسەندکراو بۆ بەیاننامە ڕۆژنامەوانییەکان",
+                "syr": null
+            },
+            "category": "templates",
+            "topic": "media",
+            "type": "docx",
+            "size": "1 KB",
+            "date": "2026-11-27",
+            "url": "https://storage.ama8.uk/public/2026/12/37327891-9f8a-45b5-95fc-9ca7d90b075e.docx"
+        }
+    ]
 }

@@ -34,6 +34,8 @@ return Application::configure(basePath: dirname(__DIR__))
         commands: __DIR__.'/../routes/console.php',
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        // Trust only local reverse-proxy / tunnel hops so visitor rate limits key real client IPs.
+        $middleware->trustProxies(at: ['127.0.0.1', '::1']);
         // Global, outermost first: headers go on every response (errors included), then the build
         // token is checked, then one limit + GET/HEAD-only gate for everything without the token.
         $middleware->append([SecurityHeaders::class, JsonUtf8::class, BuildToken::class, GuardRequests::class]);

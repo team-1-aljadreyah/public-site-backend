@@ -9,6 +9,7 @@ use App\Modules\PublicApi\CmsExtrasRepository;
 use App\Modules\PublicApi\ContentPresenter;
 use App\Modules\PublicApi\ContentRepository;
 use App\Modules\PublicApi\HomepageResolver;
+use App\Modules\PublicApi\SeoFilesBuilder;
 use App\Modules\PublicApi\SiteRepository;
 use App\Modules\PublicApi\Support\Html;
 use App\Modules\PublicApi\Support\Text;
@@ -16,6 +17,7 @@ use App\Modules\PublicApi\VideoRepository;
 use App\Support\Exceptions\ApiException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 
 /**
  * The read-only API for the public site's build. Shapes: docs/backend.md.
@@ -164,6 +166,22 @@ class PublicApiController extends Controller
     public function file(string $name): JsonResponse
     {
         return response()->json($this->files->read("{$name}.json"));
+    }
+
+    /** GET /public/sitemap.xml: canonical multilingual + image XML sitemap built server-side. */
+    public function sitemapXml(SeoFilesBuilder $seo): Response
+    {
+        return response($seo->buildSitemap(now()), 200, [
+            'Content-Type' => 'application/xml; charset=utf-8',
+        ]);
+    }
+
+    /** GET /public/robots.txt: canonical crawler policy + Sitemap directive built server-side. */
+    public function robotsTxt(SeoFilesBuilder $seo): Response
+    {
+        return response($seo->buildRobots(now()), 200, [
+            'Content-Type' => 'text/plain; charset=utf-8',
+        ]);
     }
 
     private function biographyPage(): ?array

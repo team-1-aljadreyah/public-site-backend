@@ -9,6 +9,15 @@ return [
     // Date-only fields in the CMS (homepage block windows, committee dates) are office dates.
     'office_timezone' => env('SITE_OFFICE_TIMEZONE', 'Asia/Baghdad'),
 
+    // Canonical public HTTPS base URL used in backend-built sitemap.xml and robots.txt.
+    'public_url' => env('SITE_PUBLIC_URL', 'https://mp.ama8.uk'),
+
+    // Set false on staging/preview mirrors so robots.txt emits Disallow: /.
+    'robots_allow' => env('SITE_ROBOTS_ALLOW', true) !== false,
+
+    // Directory where php artisan site:build-seo materializes pre-built sitemap.xml and robots.txt.
+    'seo_build_path' => env('SITE_SEO_BUILD_PATH', storage_path('app/public-seo')),
+
     // Folder holding the JSON files for content the CMS does not manage.
     'content_path' => env('SITE_CONTENT_PATH', base_path('content')),
 

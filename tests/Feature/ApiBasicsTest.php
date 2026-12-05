@@ -72,7 +72,8 @@ it('exposes only GET routes, plus POST on exactly the form paths', function () {
 
 const TOKEN_ONLY_PATHS = ['public/settings', 'public/menus', 'public/homepage', 'public/content', 'public/content/some-slug',
     'public/announcements', 'public/videos', 'public/people', 'public/committees', 'public/albums', 'public/downloads',
-    'public/programme', 'public/faq', 'public/citizen-page', 'public/info-pages', 'public/info-pages/about'];
+    'public/programme', 'public/faq', 'public/citizen-page', 'public/info-pages', 'public/info-pages/about',
+    'public/sitemap.xml', 'public/robots.txt'];
 
 it('requires the build token on every endpoint except health', function (string $path) {
     config(['site.build_token' => TEST_BUILD_TOKEN]);

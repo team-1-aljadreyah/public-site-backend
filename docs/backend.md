@@ -185,6 +185,7 @@ All under `https://<api-host>/api/v1`. Read endpoints need `X-Build-Token`.
 | `GET /public/info-pages`, `GET /public/info-pages/{page}` | the other fixed pages: `media-kit`, `accessibility`, `biography`, and pages kept in this repo (`about`, `privacy`…) |
 | `GET /public/people` | approved officials named in items (`people[].personId`) and on the biography page |
 | `GET /public/albums`, `GET /public/downloads` | photo albums and the downloads center (files in this repo, not in the CMS) |
+| `GET /public/sitemap.xml`, `GET /public/robots.txt` | canonical multilingual XML sitemap (`application/xml`) and `robots.txt` (`text/plain`), built completely on the backend so Cloudflare Pages only clones them verbatim |
 | `GET /health` | `{ "ok": true }`, or `503 { "ok": false }`. No token. |
 | `POST /public/contact-messages`, `/public/petitions`, `/public/newsletter/subscribe`, `/confirm`, `/unsubscribe` | the forms (§5). No token; CORS. |
 
@@ -505,4 +506,14 @@ file field `files[]` (repeated); a field named `files` keeps only the last file.
   e-mail link and `POST` it.
 - **Rich text**: `body` is clean HTML from this API (§2.1); every other string is plain text.
 - **Redirects**: whatever writes `public/_redirects` must refuse `//…` and `/\…`.
+- **SEO (`sitemap.xml` & `robots.txt`)**: built completely on this backend (`SeoFilesBuilder`, also saved via `php artisan site:build-seo` and `site:watch-changes`). Do **not** generate `sitemap.xml` or `robots.txt` in Next.js — during the Cloudflare Pages build (when `NEXT_PUBLIC_USE_MOCK=false`), copy them verbatim into `out/` (e.g., alongside `write-redirects.mjs`):
+  ```js
+  for (const file of ["sitemap.xml", "robots.txt"]) {
+    const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/public/${file}`, {
+      headers: { "X-Build-Token": process.env.PUBLIC_API_BUILD_TOKEN },
+    });
+    if (!res.ok) throw new Error(`Failed to clone ${file}: ${res.status}`);
+    fs.writeFileSync(`out/${file}`, await res.text(), "utf8");
+  }
+  ```
 - **The token**: `PUBLIC_API_BUILD_TOKEN`, a Cloudflare secret, read only in build-time code.

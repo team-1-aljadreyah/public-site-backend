@@ -409,6 +409,18 @@ paths:
       responses:
         '200': { description: Downloads, content: { application/json: { schema: { type: object } } } }
         '401': { $ref: '#/components/responses/Unauthenticated' }
+  /public/sitemap.xml:
+    get:
+      summary: Pre-built canonical XML sitemap (multilingual xhtml:link alternates + image:image extension) cloned verbatim by Cloudflare Pages
+      responses:
+        '200': { description: Valid Sitemap 0.9 UTF-8 XML document, content: { application/xml: { schema: { type: string } } } }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+  /public/robots.txt:
+    get:
+      summary: Pre-built robots.txt crawler policy and Sitemap directive cloned verbatim by Cloudflare Pages
+      responses:
+        '200': { description: UTF-8 plain text robots.txt file, content: { text/plain: { schema: { type: string } } } }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
   /public/contact-messages:
     post:
       summary: Send a contact message (browser; CORS)

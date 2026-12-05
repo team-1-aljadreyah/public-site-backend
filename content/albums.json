@@ -1,3 +1,178 @@
 {
-    "albums": []
+    "albums": [
+        {
+            "slug": "cabinet-sessions-2026",
+            "title": {
+                "ar": "الجلسات الدورية واللقاءات التنسيقية ٢٠٢٦",
+                "en": "Periodic Cabinet Sessions & Coordination Meetings 2026",
+                "ku": "کۆبوونەوە خولییەکانی ئەنجومەنی وەزیران ٢٠٢٦",
+                "syr": null
+            },
+            "date": "2026-12-02",
+            "photos": [
+                {
+                    "src": "https://storage.ama8.uk/public/2026/12/1ae6da44-9032-486d-9218-7701a5b298e9.jpg",
+                    "width": 1920,
+                    "height": 1080,
+                    "alt": {
+                        "ar": "الاجتماع الدوري لمتابعة مشاريع الخدمات والبنى التحتية في المحافظات",
+                        "en": "Periodic session reviewing governorate public-service and infrastructure projects",
+                        "ku": "کۆبوونەوەی خولی بۆ بەدواداچوونی پڕۆژە خزمەتگوزارییەکان",
+                        "syr": null
+                    },
+                    "caption": {
+                        "ar": "ترؤس جلسة المتابعة التنفيذية لخطط التحول الرقمي والخدمات البلدية",
+                        "en": "Chairing the executive follow-up session on digital transformation and municipal service plans",
+                        "ku": "سەرپەرشتیکردنی دانیشتنی بەدواداچوونی پلانی گۆڕانی دیجیتاڵی",
+                        "syr": null
+                    },
+                    "credit": {
+                        "ar": "المكتب الإعلامي لنائب رئيس مجلس الوزراء",
+                        "en": "Media Office of the Deputy Prime Minister",
+                        "ku": "نووسینگەی ڕاگەیاندنی جێگری سەرۆک وەزیران",
+                        "syr": null
+                    }
+                },
+                {
+                    "src": "https://storage.ama8.uk/public/2026/12/df082a62-58c1-4a56-8e0d-ddf6128ec34e.jpg",
+                    "width": 1920,
+                    "height": 1080,
+                    "alt": {
+                        "ar": "ورشة العمل المؤسسية لتبسيط الإجراءات الحكومية",
+                        "en": "Institutional workshop on streamlining citizen administrative procedures",
+                        "ku": "وۆرکشۆپی دامەزراوەیی بۆ ئاسانکردنی ڕێکارە کارگێڕییەکان",
+                        "syr": null
+                    },
+                    "caption": {
+                        "ar": "جلسة حوارية حول تطوير نوافذ تقديم الخدمة الموحدة",
+                        "en": "Dialogue session on upgrading unified public service counters",
+                        "ku": "دانیشتنی گفتوگۆ لەسەر پەرەپێدانی پەنجەرەی یەکگرتووی خزمەتگوزاری",
+                        "syr": null
+                    },
+                    "credit": {
+                        "ar": "دائرة الوثائق والإعلام",
+                        "en": "Documents & Media Directorate",
+                        "ku": "بەڕێوەبەرایەتی بەڵگەنامە و ڕاگەیاندن",
+                        "syr": null
+                    }
+                }
+            ]
+        },
+        {
+            "slug": "field-inspections-baghdad",
+            "title": {
+                "ar": "الجولات الميدانية وتفقد مشاريع العاصمة والمحافظات",
+                "en": "Field Inspections Across Baghdad & Governorates",
+                "ku": "سەردانە مەیدانییەکان لە بەغدا و پارێزگاکان",
+                "syr": null
+            },
+            "date": "2026-11-30",
+            "photos": [
+                {
+                    "src": "https://storage.ama8.uk/public/2026/12/da6e8e2b-025f-4db9-8822-88d5a2e20301.jpg",
+                    "width": 1920,
+                    "height": 1080,
+                    "alt": {
+                        "ar": "استقبال الوفود ومشاريع واجهة دجلة التطويرية في بغداد",
+                        "en": "Delegation reception and Tigris riverfront development corridors in Baghdad",
+                        "ku": "پێشوازیکردن لە شاندەکان و پڕۆژەکانی بەغدا",
+                        "syr": null
+                    },
+                    "caption": {
+                        "ar": "مراجعة خطط التأهيل الحضري والنقل الجماعي في بغداد",
+                        "en": "Reviewing urban rehabilitation and mass transit plans in Baghdad",
+                        "ku": "پێداچوونەوە بە پلانەکانی نۆژەنکردنەوەی شارستانی لە بەغدا",
+                        "syr": null
+                    },
+                    "credit": {
+                        "ar": "المكتب الإعلامي لنائب رئيس مجلس الوزراء",
+                        "en": "Media Office of the Deputy Prime Minister",
+                        "ku": "نووسینگەی ڕاگەیاندنی جێگری سەرۆک وەزیران",
+                        "syr": null
+                    }
+                },
+                {
+                    "src": "https://storage.ama8.uk/public/2026/12/8629a26c-d9c8-4305-8356-d5545c1aacab.jpg",
+                    "width": 1920,
+                    "height": 1080,
+                    "alt": {
+                        "ar": "الجولة الميدانية لمتابعة مشاريع البنى التحتية والطرق",
+                        "en": "Field inspection tour of infrastructure and road network upgrades",
+                        "ku": "گەشتی مەیدانی بۆ بەدواداچوونی پڕۆژەکانی ژێرخانی ئابووری",
+                        "syr": null
+                    },
+                    "caption": {
+                        "ar": "تقييم نسب الإنجاز الميدانية في محطات الطاقة والمياه ومشاريع الجسور",
+                        "en": "Evaluating on-site completion rates at bridge interchanges and utility facilities",
+                        "ku": "هەڵسەنگاندنی ڕێژەی تەواوبوون لە پڕۆژەکانی پرد و ژێرخان",
+                        "syr": null
+                    },
+                    "credit": {
+                        "ar": "فريق المتابعة الميدانية",
+                        "en": "Field Monitoring Team",
+                        "ku": "تیمی بەدواداچوونی مەیدانی",
+                        "syr": null
+                    }
+                }
+            ]
+        },
+        {
+            "slug": "press-briefings-directives",
+            "title": {
+                "ar": "الإحاطات الإعلامية والوثائق التنظيمية",
+                "en": "Press Briefings & Official Directives",
+                "ku": "کۆنگرە ڕۆژنامەوانییەکان و ڕێنماییە فەرمییەکان",
+                "syr": null
+            },
+            "date": "2026-11-28",
+            "photos": [
+                {
+                    "src": "https://storage.ama8.uk/public/2026/12/98d87f4a-44c1-4ece-8800-107b6b1f999b.jpg",
+                    "width": 1600,
+                    "height": 900,
+                    "alt": {
+                        "ar": "منصة الإحاطة الصحفية الرسمية للمكتب",
+                        "en": "Official press briefing podium of the Office",
+                        "ku": "سەکۆی ڕاگەیاندنی فەرمی نووسینگە",
+                        "syr": null
+                    },
+                    "caption": {
+                        "ar": "الإيجاز الصحفي الأسبوعي حول مخرجات لجان التنسيق الوزاري",
+                        "en": "Weekly press briefing on outcomes of ministerial coordination committees",
+                        "ku": "کۆنگرەی ڕۆژنامەوانی هەفتانە لەسەر ئەنجامی لیژنەکانی هەماهەنگی",
+                        "syr": null
+                    },
+                    "credit": {
+                        "ar": "المكتب الإعلامي",
+                        "en": "Press Office",
+                        "ku": "نووسینگەی ڕاگەیاندن",
+                        "syr": null
+                    }
+                },
+                {
+                    "src": "https://storage.ama8.uk/public/2026/12/1bbee8e0-92e8-4f92-97c0-267c2db0e8f4.jpg",
+                    "width": 1920,
+                    "height": 1080,
+                    "alt": {
+                        "ar": "ملف الأوامر الإدارية والتعميمات الرسمية",
+                        "en": "Portfolio of administrative directives and official circulars",
+                        "ku": "دۆسیەی فەرمانە کارگێڕییەکان و گشتاندنە فەرمییەکان",
+                        "syr": null
+                    },
+                    "caption": {
+                        "ar": "نشر الأدلة التنظيمية والقرارات الخدمية للمواطنين",
+                        "en": "Publication of regulatory guides and citizen service decisions",
+                        "ku": "بڵاوکردنەوەی ڕێنمایی و بڕیارە خزمەتگوزارییەکان",
+                        "syr": null
+                    },
+                    "credit": {
+                        "ar": "شعبة الأرشيف والوثائق",
+                        "en": "Archive & Documents Division",
+                        "ku": "بەشی ئەرشیف و بەڵگەنامەکان",
+                        "syr": null
+                    }
+                }
+            ]
+        }
+    ]
 }

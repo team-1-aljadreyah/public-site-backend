@@ -37,6 +37,9 @@ Route::prefix('public')->group(function (): void {
         // Not in his list, used by the site: people named in items, and content/ JSON files.
         Route::get('/people', [P::class, 'people']);
         Route::get('/{name}', [P::class, 'file'])->whereIn('name', ['albums', 'downloads']);
+        // Pre-built SEO files cloned verbatim by the Cloudflare Pages build (never built on frontend).
+        Route::get('/sitemap.xml', [P::class, 'sitemapXml']);
+        Route::get('/robots.txt', [P::class, 'robotsTxt']);
     });
 
     // Forms: called by visitors' browsers (no build token). CORS for the site's origins only
