@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Middleware;
 
+use App\Modules\Forms\Secrets;
 use Closure;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -47,7 +48,10 @@ class BuildToken
     {
         $token = trim((string) config('site.build_token', ''));
 
-        return strlen($token) >= self::MIN_LENGTH && count(array_unique(str_split($token))) >= self::MIN_DISTINCT ? $token : null;
+        // Same rules as the other secrets: not weak, and not a copy of APP_KEY, the deploy hook or a form key
+        // (the build token is a Cloudflare Pages build secret: it must not carry any other secret there).
+        return strlen($token) >= self::MIN_LENGTH && count(array_unique(str_split($token))) >= self::MIN_DISTINCT
+            && ! Secrets::weak($token) && ! Secrets::reused($token, 'build') ? $token : null;
     }
 
     private static function matches(?string $sent): bool

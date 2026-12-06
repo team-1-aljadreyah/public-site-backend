@@ -11,7 +11,15 @@ use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
+use Illuminate\Foundation\Http\Middleware\ConvertEmptyStringsToNull;
+use Illuminate\Foundation\Http\Middleware\InvokeDeferredCallbacks;
+use Illuminate\Foundation\Http\Middleware\PreventRequestsDuringMaintenance;
+use Illuminate\Foundation\Http\Middleware\TrimStrings;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Middleware\HandleCors;
+use Illuminate\Http\Middleware\TrustProxies;
+use Illuminate\Http\Middleware\ValidatePathEncoding;
+use Illuminate\Http\Middleware\ValidatePostSize;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Symfony\Component\HttpKernel\Exception\MethodNotAllowedHttpException;
@@ -34,11 +42,22 @@ return Application::configure(basePath: dirname(__DIR__))
         commands: __DIR__.'/../routes/console.php',
     )
     ->withMiddleware(function (Middleware $middleware): void {
-        // Trust only local reverse-proxy / tunnel hops so visitor rate limits key real client IPs.
-        $middleware->trustProxies(at: ['127.0.0.1', '::1']);
+        // Trusted proxies: only the list in TRUSTED_PROXIES (config/trustedproxy.php), empty by default.
         // Global, outermost first: headers go on every response (errors included), then the build
         // token is checked, then one limit + GET/HEAD-only gate for everything without the token.
-        $middleware->append([SecurityHeaders::class, JsonUtf8::class, BuildToken::class, GuardRequests::class]);
+        // The whole global stack, in order. Ours run right after TrustProxies (so the client IP is
+        // known) and BEFORE HandleCors: a CORS preflight is counted by the limit and gets the headers.
+        $middleware->use([
+            ValidatePathEncoding::class,
+            InvokeDeferredCallbacks::class,
+            TrustProxies::class,
+            SecurityHeaders::class, JsonUtf8::class, BuildToken::class, GuardRequests::class,
+            HandleCors::class,
+            PreventRequestsDuringMaintenance::class,
+            ValidatePostSize::class,
+            TrimStrings::class,
+            ConvertEmptyStringsToNull::class,
+        ]);
         // The api group is stateless: no session, no cookies. Endpoints other than /health require
         // the token (RequireBuildToken, routes/api.php).
     })

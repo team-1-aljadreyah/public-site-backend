@@ -34,6 +34,12 @@ final class DeployHook
         return preg_match(self::URL_PATTERN, $url) === 1;
     }
 
+    /** DEPLOY_TIMEOUT clamped to 1-30 s: 0 would mean "wait forever" and could outlive the scheduler lock. */
+    public static function timeout(): int
+    {
+        return max(1, min(30, (int) config('site.deploy.timeout_seconds', 10)));
+    }
+
     /** @return array{ok: bool, error: ?string} */
     public function send(): array
     {
@@ -43,7 +49,7 @@ final class DeployHook
         }
 
         try {
-            $response = Http::timeout((int) config('site.deploy.timeout_seconds', 10))
+            $response = Http::timeout(self::timeout())->connectTimeout(min(10, self::timeout()))
                 ->withOptions(['allow_redirects' => false])->post($url);
         } catch (Throwable $e) {
             return ['ok' => false, 'error' => 'Deploy hook request failed ('.class_basename($e).').'];

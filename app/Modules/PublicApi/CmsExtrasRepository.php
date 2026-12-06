@@ -59,9 +59,9 @@ final class CmsExtrasRepository
         $languages = $groups['languages'] ?? [];
         $maintenance = $groups['maintenance'] ?? [];
 
-        $order = array_values(array_intersect(array_map('strval', (array) ($languages['order'] ?? Text::LANGS)), Text::LANGS));
+        $order = array_values(array_intersect(Text::strs($languages['order'] ?? Text::LANGS), Text::LANGS));
         $order = array_values(array_unique([...$order, ...Text::LANGS]));
-        $enabled = array_values(array_intersect($order, array_map('strval', (array) ($languages['enabled'] ?? Text::LANGS))));
+        $enabled = array_values(array_intersect($order, Text::strs($languages['enabled'] ?? Text::LANGS)));
         if (! in_array('ar', $enabled, true)) {
             array_unshift($enabled, 'ar'); // Arabic is the original: always on.
         }
@@ -105,7 +105,7 @@ final class CmsExtrasRepository
             // A media library image (through the public-media view only); null without it.
             'shareImage' => is_string($row?->share_image_id) ? $this->media->image($row->share_image_id) : null,
             'sitemapExcluded' => array_values(array_intersect(
-                array_map('strval', (array) Text::json($row?->sitemap_excluded_json, [])),
+                Text::strs(Text::json($row?->sitemap_excluded_json, [])),
                 SiteRepository::SECTIONS,
             )),
         ];
@@ -116,10 +116,12 @@ final class CmsExtrasRepository
      * from them would hide the page (the petitions or contact form most of all), so it is dropped.
      */
     public const RESERVED_PATHS = [...SiteRepository::SECTIONS, 'petitions', 'contact', 'newsletter', 'social',
-        'citizen-affairs', 'faq', 'media-kit', 'accessibility', 'api', '_next', 'cdn-cgi', 'sitemap.xml', 'robots.txt'];
+        'citizen-affairs', 'faq', 'media-kit', 'accessibility', 'api', '_next', 'cdn-cgi', 'sitemap.xml', 'robots.txt',
+        // Hosting and browser files: Cloudflare Pages' own rule files, well-known URIs, the icon.
+        '.well-known', 'favicon.ico', '_headers', '_redirects'];
 
-    /** A plain site path: segments of letters, digits and . _ ~ % - (no *, :, ?, #, //, \ or ..). */
-    private const REDIRECT_PATH = '#^/(?:[A-Za-z0-9._~%-]+(?:/[A-Za-z0-9._~%-]+)*/?)?$#';
+    /** A plain site path: segments of letters, digits and . _ ~ % - (no *, :, ?, #, //, \, . or .. segments). */
+    private const REDIRECT_PATH = '#^/(?:[A-Za-z0-9._~%-]+(?:/[A-Za-z0-9._~%-]+)*/?)?\z#';
 
     /**
      * Redirects for the site's _redirects file (Cloudflare Pages). The CMS accepts more than we do;
@@ -158,7 +160,7 @@ final class CmsExtrasRepository
         if ($path === null || strlen($path) > 500 || ! self::plainPath($path)) {
             return null;
         }
-        $segments = array_values(array_filter(explode('/', strtolower(rawurldecode($path))), static fn (string $s): bool => $s !== ''));
+        $segments = array_values(array_filter(explode('/', strtolower(self::decoded($path))), static fn (string $s): bool => $s !== ''));
         if (isset($segments[0]) && in_array($segments[0], Text::LANGS, true)) {
             array_shift($segments);
         }
@@ -186,6 +188,10 @@ final class CmsExtrasRepository
         if ($url === null || preg_match('#[*\\\\]|/:[A-Za-z]|@#', substr($url, 8))) {
             return null;
         }
+        $urlPath = (string) parse_url($url, PHP_URL_PATH);
+        if ($urlPath !== '' && (! self::plainPath($urlPath) && $urlPath !== '/')) {
+            return null; // dot segments (raw or encoded) and the rest of the path rules apply off-site too
+        }
         $host = strtolower((string) parse_url($url, PHP_URL_HOST));
 
         return in_array($host, self::redirectHosts(), true) ? $url : null;
@@ -194,10 +200,33 @@ final class CmsExtrasRepository
     /** REDIRECT_PATH, also once %-decoded: no "..", "//", "\\", "*" or ":" hidden as %2e%2e, %2f, %5c, %2a, %3a. */
     private static function plainPath(string $path): bool
     {
-        $decoded = rawurldecode($path);
+        $decoded = self::decoded($path);
 
         return preg_match(self::REDIRECT_PATH, $path) === 1 && ! str_contains($decoded, '..')
-            && ! preg_match('#//|[\\\\*:\s<>"\'`]#', $decoded) && mb_check_encoding($decoded, 'UTF-8');
+            && ! self::dotSegment($path) && ! self::dotSegment($decoded)
+            && ! preg_match('#//|[\\\\*:\s<>"\'`%]#', $decoded) && mb_check_encoding($decoded, 'UTF-8');
+    }
+
+    /** Percent-decoded until stable (at most 3 times), so %2e and %252e count like a raw ".". */
+    private static function decoded(string $path): string
+    {
+        for ($i = 0; $i < 3 && str_contains($path, '%'); $i++) {
+            $path = rawurldecode($path);
+        }
+
+        return $path;
+    }
+
+    /** True when a segment is "." or ".." (a dot segment a server may resolve differently from us). */
+    private static function dotSegment(string $path): bool
+    {
+        foreach (explode('/', $path) as $segment) {
+            if ($segment === '.' || $segment === '..') {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** @return list<string> hosts an off-site redirect may go to (lower case) */

@@ -80,7 +80,7 @@ final class SeoFilesBuilder
         $defaultLang = in_array('ar', $enabledLangs, true) ? 'ar' : $enabledLangs[0];
         $excluded = array_values(array_unique([
             ...self::ALWAYS_EXCLUDED_SECTIONS,
-            ...array_map('strval', (array) ($seo['sitemapExcluded'] ?? [])),
+            ...Text::strs($seo['sitemapExcluded'] ?? []),
         ]));
 
         $index = $this->content->index($now);
@@ -136,8 +136,8 @@ final class SeoFilesBuilder
                 continue;
             }
 
-            $section = (string) ($record['section'] ?? 'news');
-            $type = (string) ($record['type'] ?? 'news');
+            $section = Text::str($record['section'] ?? 'news');
+            $type = Text::str($record['type'] ?? 'news');
             $slug = Safe::slug($record['slug'] ?? null);
             if ($slug === null || in_array($section, $excluded, true)) {
                 continue;
@@ -285,14 +285,14 @@ final class SeoFilesBuilder
     {
         $enabled = array_values(array_intersect(
             Text::LANGS,
-            array_map('strval', (array) ($settings['languages']['enabled'] ?? ['ar']))
+            Text::strs($settings['languages']['enabled'] ?? ['ar'])
         ));
         if (! in_array('ar', $enabled, true)) {
             array_unshift($enabled, 'ar');
         }
 
         $order = array_values(array_unique([
-            ...array_values(array_intersect(array_map('strval', (array) ($settings['languages']['order'] ?? Text::LANGS)), Text::LANGS)),
+            ...array_values(array_intersect(Text::strs($settings['languages']['order'] ?? Text::LANGS), Text::LANGS)),
             ...Text::LANGS,
         ]));
 
@@ -434,7 +434,7 @@ final class SeoFilesBuilder
     {
         $latest = [];
         foreach ($records as $r) {
-            $section = (string) ($r['section'] ?? 'news');
+            $section = Text::str($r['section'] ?? 'news');
             $iso = $this->formatIsoString($r['updated'] ?? $r['date'] ?? null);
             if ($iso !== null && (! isset($latest[$section]) || $iso > $latest[$section])) {
                 $latest[$section] = $iso;

@@ -29,30 +29,74 @@ final class Safe
 
     private const MAX_NODES = 20000;
 
-    /** A site path ("/news/x"), never "//host" or "/\host". */
-    private const SITE_PATH = '#^/(?![/\\\\])[^\s<>"\'`]*$#';
+    /**
+     * A site path ("/news/x"), never "//host" or "/\host". No spaces of any kind (\p{Z}), no control
+     * characters, no backslash, no markup quotes; valid UTF-8 (/u) and nothing after a final newline (\z).
+     */
+    private const SITE_PATH = '#^/(?![/\\\\])[^\s\p{Z}\p{Cc}\p{Cf}<>"\'`\\\\]*\z#u';
 
-    private const HTTPS = '#^https://[a-z0-9.-]+(?::\d+)?(?:[/?\#][^\s<>"\'`]*)?$#i';
+    /** https://host[:port][path…], same character rules as SITE_PATH; the port is checked in https(). */
+    private const HTTPS = '#^https://[a-z0-9.-]+(?::\d{1,5})?(?:[/?\#][^\s\p{Z}\p{Cc}\p{Cf}<>"\'`\\\\]*)?\z#iu';
 
     /** YouTube is refused everywhere (decision C22): links, pictures, menus, redirects, videos. */
     private const BLOCKED_HOSTS = '/(^|\.)(youtube\.com|youtu\.be|youtube-nocookie\.com|youtubekids\.com|ytimg\.com|googlevideo\.com)$/i';
 
+    /** True for YouTube, and (fail closed) for any URL whose host can't be read. */
     public static function blockedHost(string $url): bool
     {
-        $host = strtolower((string) parse_url($url, PHP_URL_HOST));
+        $host = parse_url($url, PHP_URL_HOST);
+        if (! is_string($host) || $host === '') {
+            return true;
+        }
 
-        return $host !== '' && preg_match(self::BLOCKED_HOSTS, rtrim($host, '.')) === 1;
+        return preg_match(self::BLOCKED_HOSTS, rtrim(strtolower($host), '.')) === 1;
+    }
+
+    /**
+     * An https URL that passes HTTPS, has a valid port (1-65535) if any, and isn't blocked; the scheme
+     * is lowercased ("HTTPS://x" → "https://x") so every later check sees one spelling. Else null.
+     */
+    private static function https(string $value): ?string
+    {
+        if (preg_match(self::HTTPS, $value) !== 1) {
+            return null;
+        }
+        $value = 'https://'.substr($value, 8);
+        $port = parse_url($value, PHP_URL_PORT);
+        if (preg_match('#^https://[^/?\#]*:\d#', $value) && (! is_int($port) || $port < 1 || $port > 65535)) {
+            return null;
+        }
+
+        return self::blockedHost($value) ? null : $value;
     }
 
     /** Characters HTML or a parser may read as space or a line end while a regex doesn't (and BOM / zero-width). */
     public const INVISIBLE = ["\u{00A0}", "\u{000B}", "\u{000C}", "\u{FEFF}", "\u{2028}", "\u{2029}", "\u{0085}", "\u{200B}"];
 
     /** A public slug: lowercase letters, digits and single inner hyphens, 1–100 characters. */
-    public const SLUG = '/^(?=[a-z0-9-]{1,100}$)[a-z0-9]+(?:-[a-z0-9]+)*$/';
+    public const SLUG = '/^(?=[a-z0-9-]{1,100}\z)[a-z0-9]+(?:-[a-z0-9]+)*\z/';
 
     public static function slug(mixed $value): ?string
     {
         return is_string($value) && preg_match(self::SLUG, $value) === 1 ? $value : null;
+    }
+
+    /**
+     * A category or tag slug as the CMS makes it (SlugHelper::slugify: lowercase Unicode letters and
+     * digits joined by single hyphens, at most 80 characters, e.g. "أخبار-محلية"). The same safety as
+     * SLUG (no "/", ".", "%", spaces, controls or markup), but Arabic, Kurdish and Syriac stay valid.
+     */
+    public const TAXONOMY_SLUG = '/^(?=.{1,80}\z)[\p{Ll}\p{Lo}\p{Lm}\p{Mn}\p{Mc}\p{Nd}]+(?:-[\p{Ll}\p{Lo}\p{Lm}\p{Mn}\p{Mc}\p{Nd}]+)*\z/u';
+
+    /**
+     * Each language's slug if it is valid (TAXONOMY_SLUG), else null for that language.
+     *
+     * @param  array<string, mixed>  $slugs
+     * @return array<string, ?string>
+     */
+    public static function taxonomySlugs(array $slugs): array
+    {
+        return array_map(static fn (mixed $s): ?string => is_string($s) && preg_match(self::TAXONOMY_SLUG, $s) === 1 ? $s : null, $slugs);
     }
 
     /** $value without the INVISIBLE characters (for attribute values and URLs). */
@@ -70,11 +114,11 @@ final class Safe
         if (preg_match(self::SITE_PATH, $value)) {
             return $value;
         }
-        if (preg_match(self::HTTPS, $value)) {
-            return self::blockedHost($value) ? null : $value;
+        if (stripos($value, 'https://') === 0) {
+            return self::https($value);
         }
 
-        return preg_match('#^mailto:[^\s<>"\'`:/\\\\]+@[^\s<>"\'`/\\\\]+$#i', $value) ? $value : null;
+        return preg_match('#^mailto:[^\s\p{Z}\p{Cc}<>"\'`:/\\\\]+@[^\s\p{Z}\p{Cc}<>"\'`/\\\\]+\z#iu', $value) ? $value : null;
     }
 
     public static function src(mixed $value): ?string
@@ -88,7 +132,7 @@ final class Safe
             return $value;
         }
 
-        return preg_match(self::HTTPS, $value) && ! self::blockedHost($value) ? $value : null;
+        return self::https($value);
     }
 
     /** https:// only (external links in settings, people websites), never YouTube. */
@@ -97,15 +141,14 @@ final class Safe
         if (! is_string($value)) {
             return null;
         }
-        $value = trim(self::visible($value));
 
-        return preg_match(self::HTTPS, $value) && ! self::blockedHost($value) ? $value : null;
+        return self::https(trim(self::visible($value)));
     }
 
     /** A placeholder/key name such as an ArtKind ("podium"), never a URL or markup. */
     public static function name(mixed $value): ?string
     {
-        return is_string($value) && preg_match('/^[a-z][a-z0-9_-]{0,63}$/i', $value) ? $value : null;
+        return is_string($value) && preg_match('/^[a-z][a-z0-9_-]{0,63}\z/i', $value) ? $value : null;
     }
 
     /** @return array{type: string, content: list<array>} */

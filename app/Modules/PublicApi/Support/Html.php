@@ -97,7 +97,7 @@ final class Html
     {
         $src = Safe::httpsUrl($attrs['src'] ?? null);
 
-        return $src === null ? '' : '<img src="'.self::attr($src).'" alt="'.self::attr((string) ($attrs['alt'] ?? '')).'" loading="lazy" decoding="async">';
+        return $src === null ? '' : '<img src="'.self::attr($src).'" alt="'.self::attr(Text::str($attrs['alt'] ?? '')).'" loading="lazy" decoding="async">';
     }
 
     /** https:// or a site path only (Safe::href also allows mailto:, which bodies don't get). */

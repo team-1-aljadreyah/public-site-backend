@@ -174,7 +174,7 @@ All under `https://<api-host>/api/v1`. Read endpoints need `X-Build-Token`.
 | `GET /public/content[?type=&page=]` | every published item (news, activities, visits, statements, speeches, decisions, announcements, pages), no bodies, newest first, paged |
 | `GET /public/content/{slug}` | one item with its HTML bodies |
 | `GET /public/announcements[?page=]` | the announcements on the site now (inside their window), with `fields.level` and `fields.until` |
-| `GET /public/videos[?page=]` | library videos **not** attached to an item (an attached video comes with its item), paged |
+| `GET /public/videos[?page=]` | library videos attached to **no** content item, whatever the item's status: a video linked to a draft, scheduled or expired item is never listed here (it comes with its item, only while the item is public), paged |
 | `GET /public/homepage` | the homepage blocks, in the CMS's order, resolved per language |
 | `GET /public/menus` | the live menus: `main`, `footer`, `social` |
 | `GET /public/settings` | identity, contact, languages, maintenance, SEO defaults, redirects, social links (C102), categories, tags |
@@ -399,6 +399,9 @@ Details: [forms-design.md](forms-design.md); the CMS side: [intake-contract.md](
 |---|---|---|
 | `POST /public/contact-messages` | JSON: `name`, `email`, `phone?`, `subject`, `message`, `agree: true`, `turnstile` | `201 { reference: "C-2026-000124", received }` |
 | `POST /public/petitions` | multipart: `name`, `phone`, `governorate`, `kind`, `subject`, `text`, `agree`, `files[]` (0–5), `turnstile` | `201 { reference: "P-2026-000124", received }` |
+
+Contact and petitions: if the CMS accepted the form but gave no usable reference, the answer is
+`202 { status: "received", received }` (it is filed: show "received", never "failed", and don't send it again).
 | `POST /public/newsletter/subscribe` | JSON: `email`, `lang?`, `turnstile` | `202 { status: "pending" }`: always once the form is valid, whatever the address's state (also when the CMS says duplicate or too many, and when the per-address limit is reached); only a CMS failure is `502`. The CMS e-mails a confirmation link |
 | `POST /public/newsletter/confirm` | JSON: `token` (from the CMS e-mail's link) | `200 { status: "confirmed" }` |
 | `POST /public/newsletter/unsubscribe` | JSON: `token` | `200 { status: "unsubscribed" }` |
@@ -424,9 +427,9 @@ Details: [forms-design.md](forms-design.md); the CMS side: [intake-contract.md](
 | `message` (contact) | 20–3000 characters | `required`, `tooShort`, `tooLong` |
 | `governorate`, `kind`, `subject` (contact), `lang` | one of the keys above | `required`, `invalid` |
 | `agree` | `true` (multipart `"true"`, `"1"` or `"on"`) | `required` |
-| `files[]` | **at most 5 files, each ≤ 5 MB, ≤ 15 MB together; PDF, JPEG, PNG or WebP** (checked by content, not name). PDFs refused (`badType`) when they have scripts, actions or links (`/JavaScript /JS /Launch /OpenAction /AA /URI /SubmitForm /GoToR /GoToE /ImportData`), embedded files, XFA or rich media, also when written with `#xx` escapes; and when they can't be checked: object streams (`/ObjStm`), encryption, or a compressed stream other than Flate (pictures excepted) | `tooMany`, `tooBig`, `badType` |
+| `files[]` | **at most 5 files, each ≤ 5 MB, ≤ 15 MB together; PDF, JPEG, PNG or WebP** (checked by content, not name). PDFs refused (`badType`) when they have scripts, actions or links (`/JavaScript /JS /Launch /OpenAction /AA /URI /SubmitForm /GoToR /GoToE /ImportData`), embedded files, XFA or rich media, also when written with `#xx` escapes; and when they can't be checked for certain: object streams (`/ObjStm`), encryption, a compressed stream other than Flate (pictures excepted), a stream framed with a bare CR, an indirect or unreadable `/Filter`, `/DecodeParms` (predictors), data in an external file (`/F`), a `/Length` that misses `endstream`, or Flate data that doesn't decode completely. Many PDFs from Word, scanners and PDF optimisers use object streams or predictors and are refused: ask for pictures, or a "print to PDF" copy | `tooMany`, `tooBig`, `badType` |
 | `turnstile` | the Turnstile token; widget `action` must be `contact`, `petition` or `newsletter`. **On by default**; only `FORMS_TURNSTILE_ENABLED=false` switches it off (then ignored if sent). | `required`, `captcha` |
-| any other field | refused | `unknown` |
+| any other field | refused, under one fixed key (field names sent are never echoed) | `_unknown: unknown` |
 
 Other answers: `403` (not from the site's origin), `413` (petition request over 16 MB, others 32 KB),
 `429` with `Retry-After` (limits per IP: petitions 3/hour and 6/day, contact 5/hour, newsletter 5/hour,
@@ -438,8 +441,9 @@ file field `files[]` (repeated); a field named `files` keeps only the last file.
 
 **Resubmits.** Send an `Idempotency-Key` header (16–64 of `A-Za-z0-9-`, e.g. `crypto.randomUUID()`) made
 once per filled-in contact or petition form and kept for its retries. The same key again gives the same
-`201 { reference }` without filing it twice (remembered for 24 hours). Optional; a malformed key is
-`422 errors.idempotencyKey = invalid`.
+`201 { reference }` (or `202 received`) without filing it twice (remembered for 24 hours). A key stands for
+one submission only: the same key with different content is `422 errors.idempotencyKey = reused` (make
+a new key when the visitor changes the form). Optional; a malformed key is `422 errors.idempotencyKey = invalid`.
 
 ## 6. Not here
 
@@ -505,7 +509,7 @@ once per filled-in contact or petition form and kept for its retries. The same k
   `archive/components/archive-list.tsx:100`, `shared/ui/bits.tsx:38`, `search/search-results.tsx:60`,
   `press/media-kit-page.tsx:61`.
 - **Paths changed**: everything is under `/api/v1/public/` (§3). Bodies are HTML now (§2.1);
-  `menus` moved out of settings to `/public/menus`; `/public/videos` lists unattached videos only.
+  `menus` moved out of settings to `/public/menus`; `/public/videos` lists only videos attached to no item (of any status).
 - **Forms**: send keys, not Arabic labels, for `governorate`, `kind` and the contact `subject` (§5;
   today `petition-form.tsx:85,93` and `contact-form.tsx:83` send the labels). Name the file input
   `files[]`. Add the Turnstile widget with `action` = `contact` / `petition` / `newsletter`. Show each

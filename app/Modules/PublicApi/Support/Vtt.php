@@ -10,11 +10,17 @@ namespace App\Modules\PublicApi\Support;
  */
 final class Vtt
 {
-    private const TIME = '/^(?:(\d{1,2}):)?([0-5]\d):([0-5]\d)\.(\d{3})$/';
+    private const TIME = '/^(?:(\d{1,2}):)?([0-5]\d):([0-5]\d)\.(\d{3})\z/';
+
+    /** At most this many cues per caption file, and only this many bytes read (bounded work per video). */
+    public const MAX_CUES = 5000;
+
+    public const MAX_BYTES = 1024 * 1024;
 
     /** @return list<array{from: float, to: float, text: string}> */
     public static function cues(string $raw): array
     {
+        $raw = substr($raw, 0, self::MAX_BYTES);
         $raw = str_starts_with($raw, "\xEF\xBB\xBF") ? substr($raw, 3) : $raw;
         $lines = explode("\n", str_replace(["\r\n", "\r"], "\n", $raw));
         if (! preg_match('/^WEBVTT/', $lines[0] ?? '')) {
@@ -33,6 +39,9 @@ final class Vtt
                 $cue = self::cue($block);
                 if ($cue !== null) {
                     $cues[] = $cue;
+                    if (count($cues) >= self::MAX_CUES) {
+                        break;
+                    }
                 }
                 $block = [];
             }

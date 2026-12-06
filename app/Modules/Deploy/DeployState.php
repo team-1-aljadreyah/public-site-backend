@@ -41,6 +41,13 @@ final class DeployState
     /** The file existed but was not a valid state. */
     public bool $corrupt = false;
 
+    /**
+     * Stands in for "built" when we don't know what the site was last built from (a corrupt file, or
+     * a forced build that failed on a new server). It never equals a fingerprint, so the current state
+     * always counts as a change and is rebuilt: a pending change is never dropped as a "first run".
+     */
+    public const UNKNOWN = 'unknown';
+
     public static function load(): self
     {
         $state = new self;
@@ -52,22 +59,56 @@ final class DeployState
         }
 
         $data = json_decode((string) $disk->get($file), true);
-        if (! is_array($data) || (isset($data['built']) && ! is_string($data['built']))) {
-            $state->corrupt = true;
+        if (! is_array($data)) {
+            return $state->markCorrupt(countKnown: false);
+        }
 
-            return $state;
+        // The daily count is read first and kept even when the rest is bad: a broken file must not
+        // reset the cap. If the count itself is unreadable, RebuildWatcher treats the cap as reached.
+        $day = $data['sentDay'] ?? null;
+        $count = $data['sentToday'] ?? 0;
+        if (! ($day === null || (is_string($day) && preg_match('/^\d{4}-\d{2}-\d{2}\z/', $day) === 1))
+            || ! is_int($count) || $count < 0) {
+            return $state->markCorrupt(countKnown: false);
+        }
+        $state->sentDay = $day;
+        $state->sentToday = $count;
+
+        $pending = $data['pending'] ?? null;
+        if ((isset($data['built']) && ! is_string($data['built'])) || ($pending !== null && ! self::validPending($pending))) {
+            return $state->markCorrupt(countKnown: true);
         }
 
         $state->built = is_string($data['built'] ?? null) ? $data['built'] : null;
-        $state->pending = is_array($data['pending'] ?? null) ? $data['pending'] : null;
-        $state->attempts = (int) ($data['attempts'] ?? 0);
+        $state->pending = $pending;
+        $state->attempts = max(0, (int) ($data['attempts'] ?? 0));
         $state->nextAttemptAt = isset($data['nextAttemptAt']) ? (int) $data['nextAttemptAt'] : null;
         $state->lastError = is_string($data['lastError'] ?? null) ? $data['lastError'] : null;
         $state->lastSentAt = isset($data['lastSentAt']) ? (int) $data['lastSentAt'] : null;
-        $state->sentDay = is_string($data['sentDay'] ?? null) ? $data['sentDay'] : null;
-        $state->sentToday = (int) ($data['sentToday'] ?? 0);
 
         return $state;
+    }
+
+    /** False when a corrupt file's daily count could not be read. */
+    public bool $countKnown = true;
+
+    private function markCorrupt(bool $countKnown): self
+    {
+        $this->corrupt = true;
+        $this->countKnown = $countKnown;
+        if (! $countKnown) {
+            $this->sentDay = null;
+            $this->sentToday = 0;
+        }
+
+        return $this;
+    }
+
+    /** { hash: string, firstSeen: int, lastChange: int } and nothing else will do. */
+    private static function validPending(mixed $pending): bool
+    {
+        return is_array($pending) && is_string($pending['hash'] ?? null)
+            && is_int($pending['firstSeen'] ?? null) && is_int($pending['lastChange'] ?? null);
     }
 
     public function save(): void

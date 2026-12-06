@@ -13,6 +13,7 @@ use App\Modules\Forms\Turnstile;
 use App\Support\Exceptions\ApiException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 
 /**
  * The public forms (docs/backend.md §5, docs/forms-design.md). Called from visitors' browsers.
@@ -36,7 +37,7 @@ final class FormsController extends Controller
         $key = Idempotency::key($request);
         $this->human($request, 'contact', $errors);
 
-        return $this->received(Idempotency::once('contact', $key, fn (): array => $this->guard->withValueLimit(
+        return $this->received(Idempotency::once('contact', $key, Idempotency::submission('contact', $fields), fn (): array => $this->guard->withValueLimit(
             $request, 'contact-email', $fields['email'], 3, 86400,
             fn (): array => $this->intake->send('contact', $fields, [], $key),
         )));
@@ -52,7 +53,7 @@ final class FormsController extends Controller
         $files = $fields['files'];
         unset($fields['files']);
 
-        return $this->received(Idempotency::once('petition', $key, fn (): array => $this->guard->withValueLimit(
+        return $this->received(Idempotency::once('petition', $key, Idempotency::submission('petition', $fields, $files), fn (): array => $this->guard->withValueLimit(
             $request, 'petition-phone', (string) $fields['phone'], 2, 86400,
             fn (): array => $this->intake->send('petition', $fields, $files, $key),
         )));
@@ -137,8 +138,14 @@ final class FormsController extends Controller
 
     private function received(array $answer): JsonResponse
     {
-        $reference = Intake::reference($answer['reference'] ?? null)
-            ?? throw new ApiException(502, 'Could not send right now. Please try again later.', 'INTAKE_FAILED');
+        $reference = Intake::reference($answer['reference'] ?? null);
+        if ($reference === null) {
+            // The CMS accepted it (2xx) but gave no usable reference: it is filed, so say so (202),
+            // never "failed", which would make the visitor send it again.
+            Log::warning('Form intake accepted a submission without a valid reference.');
+
+            return response()->json(['status' => 'received', 'received' => now()->utc()->format('Y-m-d\TH:i:s\Z')], 202);
+        }
 
         return response()->json(['reference' => $reference, 'received' => now()->utc()->format('Y-m-d\TH:i:s\Z')], 201);
     }

@@ -25,10 +25,10 @@ final class VideoLink
     /** @return array{platform: 'rumble', url: string, embedUrl: string, rumbleId: string}|null */
     public static function rumble(?string $embedUrl, ?string $pageUrl): ?array
     {
-        if (! is_string($embedUrl) || ! preg_match('#^https://rumble\.com/embed/(v[a-z0-9]{1,20})/?$#i', $embedUrl, $m)) {
+        if (! is_string($embedUrl) || ! preg_match('#^https://rumble\.com/embed/(v[a-z0-9]{1,20})/?\z#i', $embedUrl, $m)) {
             return null;
         }
-        $page = is_string($pageUrl) && preg_match('#^https://(www\.)?rumble\.com/v[a-z0-9]{1,20}-[a-z0-9-]{0,200}\.html$#i', $pageUrl) ? $pageUrl : null;
+        $page = is_string($pageUrl) && preg_match('#^https://(www\.)?rumble\.com/v[a-z0-9]{1,20}-[a-z0-9-]{0,200}\.html\z#i', $pageUrl) ? $pageUrl : null;
 
         return [
             'platform' => 'rumble',
@@ -46,20 +46,20 @@ final class VideoLink
      */
     public static function facebook(?string $url): ?array
     {
-        if (! is_string($url) || ! preg_match('#^https://(?:www|m|web)\.facebook\.com/([^?\#\s]+?)/?(?:\?[^\#\s]*)?$#', $url, $m)) {
+        if (! is_string($url) || ! preg_match('#^https://(?:www|m|web)\.facebook\.com/([^?\#\s]+?)/?(?:\?[^\#\s]*)?\z#', $url, $m)) {
             return null;
         }
         $path = $m[1];
 
         // /<page>/videos/<digits>, or /<page>/videos/<title>/<digits> (the CMS accepts both).
-        if (preg_match('#^([A-Za-z0-9.]{1,100})/videos/(?:[\w.-]{1,200}/)?(\d{1,25})$#', $path, $v)) {
+        if (preg_match('#^([A-Za-z0-9.]{1,100})/videos/(?:[\w.-]{1,200}/)?(\d{1,25})\z#', $path, $v)) {
             // The office's page: from the CMS's social menu and/or SITE_FACEBOOK_PAGES.
             return in_array(strtolower($v[1]), app(FacebookPages::class)->all(), true)
                 ? ['platform' => 'facebook', 'url' => "https://www.facebook.com/{$v[1]}/videos/{$v[2]}"]
                 : null;
         }
 
-        if (preg_match('#^reel/(\d{1,25})$#', $path, $r) && (bool) config('site.facebook_reels', false)) {
+        if (preg_match('#^reel/(\d{1,25})\z#', $path, $r) && (bool) config('site.facebook_reels', false)) {
             return ['platform' => 'facebook', 'url' => "https://www.facebook.com/reel/{$r[1]}"];
         }
 
@@ -76,7 +76,7 @@ final class VideoLink
     public static function facebookAny(?string $url): ?array
     {
         // /watch/?v=<digits>, other query parameters (tracking) dropped.
-        if (is_string($url) && preg_match('#^https://(?:www|m|web)\.facebook\.com/watch/?\?(?:[^\#\s]*&)?v=(\d{1,25})(?:&[^\#\s]*)?$#', $url, $m)) {
+        if (is_string($url) && preg_match('#^https://(?:www|m|web)\.facebook\.com/watch/?\?(?:[^\#\s]*&)?v=(\d{1,25})(?:&[^\#\s]*)?\z#', $url, $m)) {
             return (bool) config('site.facebook_reels', false)
                 ? ['platform' => 'facebook', 'url' => "https://www.facebook.com/watch/?v={$m[1]}"]
                 : null;

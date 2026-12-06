@@ -104,7 +104,7 @@ final class HomepageResolver
                     $target = $this->site->resolveTarget((array) ($link['target'] ?? []), $now);
                     if ($target !== null) {
                         $block['links'][] = [
-                            'id' => (string) ($link['id'] ?? ''),
+                            'id' => Text::str($link['id'] ?? ''),
                             'label' => Text::l((array) ($link['label'] ?? [])),
                             'text' => Text::l((array) ($link['text'] ?? [])),
                             ...$target,

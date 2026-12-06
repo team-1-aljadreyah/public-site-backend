@@ -12,6 +12,8 @@ use App\Modules\PublicApi\Support\Media;
 use App\Modules\PublicApi\Support\Safe;
 use App\Modules\PublicApi\Support\Text;
 use Carbon\CarbonInterface;
+use Illuminate\Support\Facades\Log;
+use Throwable;
 
 /**
  * The content items visible right now, memoised per request.
@@ -90,33 +92,29 @@ final class ContentRepository
         $slugs = [];
         foreach (V::db()->table('content_translations')->whereIn('content_id', V::contentItems($now)->select('id'))
             ->where('lang', V::ORIGINAL_LANG)->get(['content_id', 'seo_slug']) as $r) {
-            $slugs[$r->content_id]['ar'] = $r->seo_slug;
+            $slugs[$r->content_id]['ar'] = is_string($r->seo_slug) ? $r->seo_slug : null;
         }
         $langs = [];
         foreach (V::translations($now)->get($this->translationColumns(['content_id', 'lang', 'seo_slug'])) as $r) {
-            $langs[$r->content_id][] = $r->lang;
-            if ($r->lang === 'en') {
-                // While a public English translation is re-edited (v2), its live slug is the snapshot's.
-                $slugs[$r->content_id]['en'] = V::usesSnapshot($r)
-                    ? ($this->snapshot($r)['seo']['slug'] ?? null)
-                    : $r->seo_slug;
+            try {
+                if ($r->lang === 'en') {
+                    // While a public English translation is re-edited (v2), its live slug is the snapshot's.
+                    $slug = V::usesSnapshot($r) ? ($this->snapshot($r)['seo']['slug'] ?? null) : $r->seo_slug;
+                    $slugs[$r->content_id]['en'] = is_string($slug) ? $slug : null;
+                }
+                $langs[$r->content_id][] = $r->lang;
+            } catch (Throwable $e) {
+                self::skipped('translation', $r->content_id, $e);
             }
         }
 
         $index = [];
         foreach ($rows as $row) {
-            $index[$row->id] = [
-                'id' => (string) $row->id,
-                'type' => (string) $row->type,
-                'categoryId' => $row->category_id,
-                'videoId' => $row->video_id,
-                'slug' => '',
-                'date' => Text::iso($row->publish_at) ?? Text::iso($row->updated_at),
-                'ar' => $slugs[$row->id]['ar'] ?? null,
-                'en' => $slugs[$row->id]['en'] ?? null,
-                // Languages this item is public in (Arabic always): per-language homepage blocks.
-                'langs' => array_values(array_intersect(Text::LANGS, ['ar', ...($langs[$row->id] ?? [])])),
-            ];
+            try {
+                $index[$row->id] = self::indexEntry($row, $slugs, $langs);
+            } catch (Throwable $e) {
+                self::skipped('item', $row->id, $e); // one bad row is left out; the others are served
+            }
         }
         $this->assignSlugs($index);
         uasort($index, static fn (array $a, array $b): int => [$b['date'], self::key($b)] <=> [$a['date'], self::key($a)]);
@@ -124,6 +122,33 @@ final class ContentRepository
         return array_map(static fn (array $r): array => [
             'slug' => $r['slug'], 'date' => $r['date'], 'type' => $r['type'], 'categoryId' => $r['categoryId'], 'videoId' => $r['videoId'], 'langs' => $r['langs'],
         ], $index);
+    }
+
+    /** Logs (ids and the error class only, never content) and leaves out one malformed CMS row. */
+    private static function skipped(string $what, mixed $id, Throwable $e): void
+    {
+        Log::warning("Skipped a malformed CMS content {$what}.", ['id' => is_scalar($id) ? (string) $id : null, 'error' => class_basename($e)]);
+    }
+
+    /**
+     * @param  array<string, array<string, ?string>>  $slugs
+     * @param  array<string, list<string>>  $langs
+     * @return array<string, mixed>
+     */
+    private static function indexEntry(object $row, array $slugs, array $langs): array
+    {
+        return [
+            'id' => (string) $row->id,
+            'type' => (string) $row->type,
+            'categoryId' => $row->category_id,
+            'videoId' => $row->video_id,
+            'slug' => '',
+            'date' => Text::iso($row->publish_at) ?? Text::iso($row->updated_at),
+            'ar' => $slugs[$row->id]['ar'] ?? null,
+            'en' => $slugs[$row->id]['en'] ?? null,
+            // Languages this item is public in (Arabic always): per-language homepage blocks.
+            'langs' => array_values(array_intersect(Text::LANGS, ['ar', ...($langs[$row->id] ?? [])])),
+        ];
     }
 
     /**

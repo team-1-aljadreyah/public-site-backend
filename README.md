@@ -45,7 +45,7 @@ There are no migrations: this app has no database of its own.
 |---|---|
 | `php artisan site:watch-changes` | One watcher run (cron runs it every minute). `--force` sends a rebuild now. |
 | `php artisan site:check-content` | Validates every file in `content/`. Run before merging a content change. |
-| `php artisan site:check-cms-schema` | Checks every CMS table/column we read still exists. Run after each CMS release. |
+| `php artisan site:check-cms-schema --require-v3` | Checks the server (MySQL 8.0+) and every CMS table/column/view we read. **Part of every deploy** (after `composer install`; stop the deploy if it fails) and run after each CMS release; the scheduler also runs it hourly and logs an error when it fails. |
 | `php artisan site:grants-sql` | Prints the SQL that creates the read-only MySQL user, with a new random password (for DevOps). |
 | `php artisan site:prune-cache` | Deletes expired rate-limit/cache files (cron runs it hourly). |
 | `tests/apache/check.sh` | Checks the `.htaccess` files on real Apache in Docker, in both layouts (document root `public/`, and the whole project as document root). |
@@ -120,6 +120,10 @@ MYSQL_IT_HOST=127.0.0.1 MYSQL_IT_PORT=33068 MYSQL_IT_PASSWORD=root-local-only ph
 - [ ] **Video titles** (both setups create the `public_site_videos` view): public videos' names only
       (`original_filename` of `kind = 'video'`, `visibility = 'public'`); never other files' names.
       Without it, videos come back with `title.ar = null`.
+- [ ] **Video links** (shared cPanel setup only, `--mode=views`, which creates `public_site_video_links`):
+      the `video_id` of every content item, any status, and nothing else. `/public/videos` needs it to
+      leave out videos of draft or scheduled items; without it the list is empty (fail closed) and
+      `site:check-cms-schema` reports it missing. Re-run `site:grants-sql --mode=views` after updating.
 - [ ] **Public media** (both setups create the `public_site_media` view): set `SITE_MEDIA_BASE_URL` to
       the CMS's public media address (its `AWS_URL`; today `https://storage.ama8.uk`, no trailing path). Without it every
       media library picture or file comes back `null`. The view has only public, non-video files whose
@@ -153,9 +157,11 @@ MYSQL_IT_HOST=127.0.0.1 MYSQL_IT_PORT=33068 MYSQL_IT_PASSWORD=root-local-only ph
       `/storage/logs/laravel.log`, `/storage/app/private/deploy-state.json`, `/content/settings.json`,
       and `curl -sI https://<api-host>/api/v1/health` shows no `X-Powered-By`.
 - [ ] If a reverse proxy (Cloudflare proxy, LiteSpeed/nginx in front) sits before PHP, every client has
-      the proxy's IP and shares one rate-limit bucket. Then either configure trusted proxies for that
-      proxy only (`bootstrap/app.php`, `trustProxies(at: [...])`), or add a rate-limit rule at the proxy
+      the proxy's IP and shares one rate-limit bucket. Then either set `TRUSTED_PROXIES` to that proxy's
+      exact addresses (comma-separated IPs or CIDR ranges), or add a rate-limit rule at the proxy
       (e.g. a Cloudflare rate-limiting rule on `/api/v1/*` for requests without `X-Build-Token`).
+      `TRUSTED_PROXIES` is empty by default: no proxy is trusted, not even `127.0.0.1` (on shared
+      hosting any local process could otherwise pick its own client IP). Never set it to `*`.
 - [ ] **The API host must be reachable from Cloudflare's build servers**, not only from the office or
       the public site: a public DNS name, port 443, a valid TLS certificate, and nothing that blocks
       unknown or changing IPs (cPanel IP allowlists, `.htaccess` deny rules, Cloudflare Access,
@@ -202,6 +208,18 @@ cPanel cron, every minute:
 ```bash
 * * * * * cd /home/ACCOUNT/apps/public-site-backend && /usr/local/bin/php artisan schedule:run >> /dev/null 2>&1
 ```
+
+Every deploy of this app ends with these steps, in this order; stop if one fails:
+
+```bash
+composer install --no-dev --optimize-autoloader
+php artisan config:cache
+php artisan site:check-cms-schema --require-v3   # MySQL 8.0+, every table/column/view we read
+php artisan site:check-content
+```
+
+The scheduler (same cron) also runs `site:check-cms-schema --require-v3` every hour and logs an
+error to `storage/logs/laravel.log` when it fails.
 
 Set `CLOUDFLARE_PAGES_DEPLOY_HOOK` in `.env` (secret, never logged or returned). The watcher:
 

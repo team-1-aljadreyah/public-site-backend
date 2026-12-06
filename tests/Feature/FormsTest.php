@@ -7,6 +7,7 @@ declare(strict_types=1);
 | Turnstile and the CMS are faked; every forwarded request's HMAC signature is checked.
 */
 
+use App\Http\Middleware\BuildToken;
 use App\Modules\Forms\FormGuard;
 use App\Modules\Forms\FormRules;
 use App\Modules\Forms\Intake;
@@ -187,7 +188,7 @@ it('validates the contact form with the site\'s error codes', function (array $o
     'long message' => [['message' => str_repeat('x', 3001)], 'message', 'tooLong'],
     'not agreed' => [['agree' => false], 'agree', 'required'],
     'no turnstile' => [['turnstile' => ''], 'turnstile', 'required'],
-    'unknown field' => [['isAdmin' => true], 'isAdmin', 'unknown'],
+    'unknown field (never echoed)' => [['isAdmin' => true], '_unknown', 'unknown'],
     'array instead of text' => [['message' => ['x']], 'message', 'required'],
 ]);
 
@@ -322,8 +323,9 @@ it('passes on only known field codes from the CMS, and hides everything else', f
 })->with([
     'cms 422' => [422, ['message' => 'x', 'errors' => ['email' => 'badEmail', 'phone' => '<script>', 'weird field!' => 'required']], 422, ['email' => 'badEmail']],
     'cms 500' => [500, ['message' => 'SQLSTATE[42S02] trace at /var/www'], 502, null],
-    'cms 2xx without a reference' => [201, ['ok' => true], 502, null],
-    'cms bad reference' => [201, ['reference' => '<img src=x>'], 502, null],
+    // The CMS has it (2xx): "received" (202), never "failed", so the visitor doesn't send it twice.
+    'cms 2xx without a reference' => [201, ['ok' => true], 202, null],
+    'cms bad reference' => [201, ['reference' => '<img src=x>'], 202, null],
     'cms redirect' => [302, [], 502, null],
 ]);
 
@@ -583,7 +585,7 @@ it('refuses PDFs whose active content is hidden or can\'t be inspected', functio
     'object stream' => ["1 0 obj << /Type /ObjStm /N 1 /First 4 /Length 3 >>\nstream\nabc\nendstream endobj"],
     'escaped object stream' => ["1 0 obj << /Type /Obj#53tm /N 1 /First 4 /Length 3 >>\nstream\nabc\nendstream endobj"],
     'encrypted' => ['trailer << /Encrypt 5 0 R >>'],
-    'script inside a compressed stream' => ["1 0 obj << /Length 40 /Filter /FlateDecode >>\nstream\n".gzcompress('<< /S /JavaScript /JS (app.alert(1)) >>')."\nendstream endobj"],
+    'script inside a compressed stream' => [pdfStream(1, '/Filter /FlateDecode', gzcompress('<< /S /JavaScript /JS (app.alert(1)) >>'))],
     'filter we can\'t read (LZW)' => ["1 0 obj << /Length 3 /Filter /LZWDecode >>\nstream\nabc\nendstream endobj"],
     'filter chain with ASCII85' => ["1 0 obj << /Length 3 /Filter [/ASCII85Decode /FlateDecode] >>\nstream\nabc\nendstream endobj"],
     'broken compressed stream' => ["1 0 obj << /Length 3 /Filter /FlateDecode >>\nstream\nnot-zlib\nendstream endobj"],
@@ -592,8 +594,8 @@ it('refuses PDFs whose active content is hidden or can\'t be inspected', functio
 
 it('accepts plain PDFs, compressed page text and pictures', function () {
     $pdf = "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n"
-        ."4 0 obj << /Length 30 /Filter /FlateDecode >>\nstream\n".gzcompress('BT /F1 12 Tf (Hello) Tj ET')."\nendstream endobj\n"
-        ."5 0 obj << /Type /XObject /Subtype /Image /Filter /DCTDecode /Length 4 >>\nstream\n\xFF\xD8\xFF\xE0\nendstream endobj\n%%EOF\n";
+        .pdfStream(4, '/Filter /FlateDecode', gzcompress('BT /F1 12 Tf (Hello) Tj ET'))."\n"
+        .pdfStream(5, '/Type /XObject /Subtype /Image /Filter /DCTDecode', "\xFF\xD8\xFF\xE0")."\n%%EOF\n";
 
     expect(FormRules::inertPdf($pdf))->toBeTrue();
 });
@@ -657,3 +659,111 @@ it('refuses a malformed Idempotency-Key, and answers 409 while the same key is s
 it('allows the Idempotency-Key header in CORS', function () {
     expect(config('cors.allowed_headers'))->toContain('Idempotency-Key');
 });
+
+// ---------------------------------------------------------------- run 2 (2026-12-06): forms hardening
+
+it('refuses one Idempotency-Key used for a different submission', function () {
+    fakeForms(['reference' => 'C-2026-000010']);
+    $this->turnstileAction = 'contact';
+    $key = 'bbbbbbbb-1111-4222-8333-444444444444';
+
+    postForm($this, 'contact-messages', contactBody(), ['Idempotency-Key' => $key])->assertStatus(201);
+    postForm($this, 'contact-messages', contactBody(['message' => 'رسالة أخرى مختلفة تماماً عن الأولى.']), ['Idempotency-Key' => $key])
+        ->assertStatus(422)->assertJsonPath('errors.idempotencyKey', 'reused');
+    postForm($this, 'contact-messages', contactBody(), ['Idempotency-Key' => $key])
+        ->assertStatus(201)->assertJsonPath('reference', 'C-2026-000010');
+
+    expect(collect(Http::recorded())->filter(fn ($p) => str_contains($p[0]->url(), '/internal/intake/')))->toHaveCount(1);
+});
+
+it('remembers a submission the CMS accepted without a usable reference, and never files it twice', function () {
+    fakeForms(['ok' => true]); // 201, no reference
+    $this->turnstileAction = 'contact';
+    $key = 'cccccccc-1111-4222-8333-444444444444';
+
+    postForm($this, 'contact-messages', contactBody(), ['Idempotency-Key' => $key])->assertStatus(202)->assertJsonPath('status', 'received');
+    postForm($this, 'contact-messages', contactBody(), ['Idempotency-Key' => $key])->assertStatus(202)->assertJsonPath('status', 'received');
+
+    expect(collect(Http::recorded())->filter(fn ($p) => str_contains($p[0]->url(), '/internal/intake/')))->toHaveCount(1);
+});
+
+it('logs a quiet newsletter answer that isn\'t a success, naming a rejected signature', function (int $status, bool $hint) {
+    fakeForms(['message' => 'no'], $status);
+    $this->turnstileAction = 'newsletter';
+    Log::spy();
+
+    postForm($this, 'newsletter/subscribe', ['email' => 'a@example.com', 'turnstile' => 'ok-token'])->assertStatus(202);
+
+    Log::shouldHaveReceived('warning')->withArgs(fn (string $m, array $c = []) => str_contains($m, 'without success')
+        && $c['status'] === $status && ($hint ? $c['hint'] === 'signature or intake key rejected' : ! isset($c['hint'])))->once();
+})->with([[401, true], [403, true], [404, false], [422, false]]);
+
+it('never echoes unknown field names in a 422', function () {
+    Http::fake();
+
+    $response = postForm($this, 'contact-messages', contactBody(['<script>x</script>' => 1, 'isAdmin' => true]))->assertStatus(422);
+
+    expect($response->json('errors'))->toBe(['_unknown' => 'unknown'])
+        ->and($response->getContent())->not->toContain('script')->not->toContain('isAdmin');
+});
+
+it('counts CORS preflights in the visitor limit and gives them the security headers', function () {
+    fakeForms();
+    config(['site.untrusted_per_minute' => 2]);
+    $preflight = fn () => $this->call('OPTIONS', '/api/v1/public/contact-messages', [], [], [], [
+        'HTTP_ORIGIN' => FORMS_ORIGIN, 'HTTP_ACCESS_CONTROL_REQUEST_METHOD' => 'POST', 'HTTP_ACCESS_CONTROL_REQUEST_HEADERS' => 'content-type, idempotency-key',
+    ]);
+
+    $first = $preflight()->assertNoContent();
+    expect($first->headers->get('Access-Control-Allow-Origin'))->toBe(FORMS_ORIGIN)
+        ->and($first->headers->get('X-Content-Type-Options'))->toBe('nosniff');
+    $preflight()->assertNoContent();
+    $preflight()->assertStatus(429);
+
+    // An OPTIONS that isn't a preflight, or not on a form path, is still refused.
+    config(['site.untrusted_per_minute' => 30]);
+    $this->call('OPTIONS', '/api/v1/public/settings', [], [], [], ['HTTP_ORIGIN' => FORMS_ORIGIN, 'HTTP_ACCESS_CONTROL_REQUEST_METHOD' => 'GET'])->assertStatus(405);
+});
+
+it('refuses a limiter key that is another secret in any written form', function (Closure $reuse) {
+    fakeForms();
+    $this->turnstileAction = 'contact';
+    config(['site.forms.limiter_key' => $reuse()]);
+
+    expect(Limiter::secret())->toBeNull();
+    postForm($this, 'contact-messages', contactBody())->assertStatus(503);
+})->with([
+    'APP_KEY without "base64:"' => [fn () => substr((string) config('app.key'), 7)],
+    'APP_KEY with spaces around' => [fn () => '  '.config('app.key').' '],
+    'a previous APP_KEY' => [function () {
+        config(['app.previous_keys' => ['base64:'.base64_encode('previous-key-0123456789abcdefghij')]]);
+
+        return 'base64:'.base64_encode('previous-key-0123456789abcdefghij');
+    }],
+    'the deploy hook token' => [function () {
+        config(['site.deploy.hook_url' => 'https://api.cloudflare.com/client/v4/pages/webhooks/deploy_hooks/9f8e7d6c-5b4a-3210-fedc-ba9876543210']);
+
+        return '9f8e7d6c-5b4a-3210-fedc-ba9876543210';
+    }],
+    'the CMS database password' => [function () {
+        config(['database.connections.cms.password' => 'cms-db-Passw0rd-xyz-1234567890-QRS']);
+
+        return 'cms-db-Passw0rd-xyz-1234567890-QRS';
+    }],
+]);
+
+it('applies the same weak and reuse rules to the build token', function (Closure $token, bool $valid) {
+    config(['site.build_token' => $token()]);
+
+    expect(BuildToken::configured() !== null)->toBe($valid);
+})->with([
+    'a good token' => [fn () => 'build-token-7f3a9c1e5b2d8f4a6c0e9b1d3f5a7c9e', true],
+    'only 9 different characters' => [fn () => str_repeat('abcdefghi', 4), false],
+    'APP_KEY\'s base64 text' => [fn () => substr((string) config('app.key'), 7), false],
+    'the intake key' => [fn () => INTAKE_KEY, false],
+    'the deploy hook token' => [function () {
+        config(['site.deploy.hook_url' => 'https://api.cloudflare.com/client/v4/pages/webhooks/deploy_hooks/9f8e7d6c-5b4a-3210-fedc-ba9876543210']);
+
+        return '9f8e7d6c-5b4a-3210-fedc-ba9876543210';
+    }, false],
+]);

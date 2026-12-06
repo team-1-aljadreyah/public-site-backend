@@ -89,6 +89,15 @@ final class CmsTables
     public const VIDEO_VIEW_COLUMNS = ['id', 'title', 'updated_at'];
 
     /** A view over cms_settings with only the groups the public site shows (created by site:grants-sql, v2). */
+    /**
+     * cPanel views mode only: the video id of EVERY content item, whatever its status, and nothing
+     * else. The content_items view there has published rows only, so without this the videos of
+     * draft or scheduled items would look unattached and be listed on /public/videos.
+     */
+    public const VIDEO_LINKS_VIEW = 'public_site_video_links';
+
+    public const VIDEO_LINKS_VIEW_COLUMNS = ['video_id'];
+
     public const SETTINGS_VIEW = 'public_site_settings';
 
     /** The cms_settings groups the view exposes. Never 'email' (SMTP host/user), 'meta' or 'content'. */
@@ -138,6 +147,12 @@ final class CmsTables
         return "CREATE OR REPLACE ALGORITHM=MERGE SQL SECURITY DEFINER VIEW `{$target}`.`".self::VIDEO_VIEW.'` AS '
             .'SELECT `id`, `original_filename` AS `title`, `updated_at` '
             ."FROM `{$source}`.`media_assets` WHERE `visibility` = 'public' AND `kind` = 'video'";
+    }
+
+    public static function videoLinksViewSql(string $source, string $target): string
+    {
+        return "CREATE OR REPLACE ALGORITHM=MERGE SQL SECURITY DEFINER VIEW `{$target}`.`".self::VIDEO_LINKS_VIEW.'` AS '
+            ."SELECT `video_id` FROM `{$source}`.`content_items` WHERE `video_id` IS NOT NULL";
     }
 
     /**
@@ -191,6 +206,7 @@ final class CmsTables
         }
         $out[] = self::mediaViewSql($cms, $views, $version);
         $out[] = self::videoViewSql($cms, $views);
+        $out[] = self::videoLinksViewSql($cms, $views);
 
         return $out;
     }
@@ -215,11 +231,8 @@ final class CmsTables
     public static function missing(): array
     {
         $schema = Schema::connection('cms');
-        $views = [];
-        try {
-            $views = array_column($schema->getViews(), 'name');
-        } catch (\Throwable) {
-        }
+        // Not swallowed: if the views can't be listed, the check fails instead of misreporting features.
+        $views = array_column($schema->getViews(), 'name');
         $check = static function (array $tables) use ($schema, $views): array {
             $missing = [];
             foreach ($tables as $table => $columns) {
@@ -239,8 +252,12 @@ final class CmsTables
             return $missing;
         };
 
+        // Views mode (content_items is a view): the video links view is needed too (VIDEO_LINKS_VIEW).
+        $core = in_array('content_items', $views, true)
+            ? [...self::CORE, self::VIDEO_LINKS_VIEW => self::VIDEO_LINKS_VIEW_COLUMNS] : self::CORE;
+
         return [
-            'core' => $check(self::CORE),
+            'core' => $check($core),
             'v2' => $check([...self::V2, self::SETTINGS_VIEW => self::SETTINGS_VIEW_COLUMNS]),
             'v3' => $check([...self::V3, self::MEDIA_VIEW => self::MEDIA_VIEW_COLUMNS, self::VIDEO_VIEW => self::VIDEO_VIEW_COLUMNS]),
         ];

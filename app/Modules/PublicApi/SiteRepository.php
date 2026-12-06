@@ -33,14 +33,14 @@ final class SiteRepository
      */
     public function resolveTarget(array $target, CarbonInterface $now): ?array
     {
-        $kind = (string) ($target['kind'] ?? '');
+        $kind = Text::str($target['kind'] ?? '');
 
         return match ($kind) {
             'url' => ($url = Safe::httpsUrl($target['url'] ?? null)) !== null ? ['kind' => 'url', 'href' => $url] : null,
-            'section' => in_array($section = (string) ($target['section'] ?? ''), self::SECTIONS, true)
+            'section' => in_array($section = Text::str($target['section'] ?? ''), self::SECTIONS, true)
                 ? ['kind' => 'section', 'href' => $section === 'home' ? '/' : '/'.$section]
                 : null,
-            'content' => ($slug = $this->content->slugs($now)[(string) ($target['id'] ?? '')] ?? null) !== null
+            'content' => ($slug = $this->content->slugs($now)[Text::str($target['id'] ?? '')] ?? null) !== null
                 ? ['kind' => 'content', 'href' => '/news/'.$slug, 'contentSlug' => $slug]
                 : null,
             'category' => ($cat = Safe::name($target['id'] ?? null)) !== null ? ['kind' => 'category', 'href' => null, 'categoryId' => $cat] : null,
@@ -73,7 +73,7 @@ final class SiteRepository
                 continue; // unknown target or unpublished content: leave it out
             }
             $node = [
-                'id' => (string) ($item['id'] ?? ''),
+                'id' => Text::str($item['id'] ?? ''),
                 'label' => Text::l((array) ($item['label'] ?? [])),
                 ...$target,
             ];
@@ -166,7 +166,7 @@ final class SiteRepository
                 'order' => (int) $r->sort_order,
                 'active' => (bool) $r->active,
                 'name' => Text::l($texts[$r->id]['name'] ?? []),
-                'slug' => Text::l($texts[$r->id]['slug'] ?? []),
+                'slug' => Text::l(Safe::taxonomySlugs($texts[$r->id]['slug'] ?? [])),
             ])->values()->all();
     }
 
@@ -186,7 +186,7 @@ final class SiteRepository
 
         $out = [];
         foreach ($byTag as $id => $t) {
-            $out[] = ['id' => (string) $id, 'name' => Text::l($t['name'] ?? []), 'slug' => Text::l($t['slug'] ?? [])];
+            $out[] = ['id' => (string) $id, 'name' => Text::l($t['name'] ?? []), 'slug' => Text::l(Safe::taxonomySlugs($t['slug'] ?? []))];
         }
 
         return $out;
@@ -201,7 +201,7 @@ final class SiteRepository
             $out[] = [
                 'id' => $row->id,
                 'code' => $row->code,
-                'kind' => (string) ($s['kind'] ?? ''),
+                'kind' => Text::str($s['kind'] ?? ''),
                 'active' => (bool) ($s['active'] ?? true),
                 'name' => Text::l((array) ($s['name'] ?? [])),
                 'bio' => Text::l((array) ($s['bio'] ?? [])),

@@ -80,6 +80,47 @@ and the "security audit fixes" block of `tests/Feature/FormsTest.php`):
 - **Not changed yet**: committees and programme files ignoring the parent `published_at` (waiting for the
   CMS owner's answer on what withdraw does).
 
+## Audit run 2 (2026-12-06, standard profile) and fixes
+
+No confirmed finding; five leads needed deployment facts. All five are now closed in code, plus the
+hardening notes (tests: `tests/Feature/AuditRun2Test.php` and the "run 2" block of `tests/Feature/FormsTest.php`):
+
+- **Deploy-hook cap**: the daily count, the attempt and a provisional backoff are saved *before* the hook
+  is called; if that save fails the hook is not called (a read-only state folder can't mean a build every
+  minute). A corrupt file keeps its count, or counts as "cap reached" when the count is unreadable; the
+  pending shape is validated; a failed forced build no longer loses the change (`DeployState::UNKNOWN`);
+  `DEPLOY_TIMEOUT` is clamped to 1-30 s; `site:watch-changes` takes a cache lock (manual runs can't race
+  cron); the SEO files are written before the hook is called, and a failure there calls nothing.
+- **PDF check fails closed**: bare-CR stream framing, an indirect, unreadable or doubled `/Filter`, a
+  dictionary out of reach of its `obj`, `/DecodeParms`/`/DP` (predictors), `/F`/`/FFilter`, a `/Length` that
+  misses `endstream`, and Flate data that doesn't decode completely (raw deflate, truncated, trailing
+  bytes, over the 32 MB budget) are refused. The tests build each of these files (harmless marker names).
+- **Client keys**: `::ffff:a.b.c.d`, `::a.b.c.d` and Teredo addresses are keyed by their IPv4.
+  **No proxy is trusted by default**, not even loopback: only `TRUSTED_PROXIES` (exact IPs/CIDRs; `*` ignored).
+- **/public/videos** lists only videos attached to no content item of any status. In cPanel views mode
+  this needs the new `public_site_video_links` view (`site:grants-sql --mode=views`); without it the list
+  is empty and `site:check-cms-schema` reports it.
+- **Redirects**: any `.` or `..` segment, raw or %-encoded (up to three times), in `from` or `to` (also the
+  path of an https target) drops the rule; `/.well-known/`, `/favicon.ico`, `/_headers`, `/_redirects` are reserved.
+- **Regexes** end with `\z` (slugs, names, site paths, URLs, Rumble/Facebook links, content-file rules).
+  **URLs** refuse control and format characters, backslashes, any Unicode space (`/u`, `\p{Z}`) and ports
+  outside 1-65535; `blockedHost` fails closed; the `https` scheme is lowercased.
+- **Category and tag slugs** must match `Safe::TAXONOMY_SLUG`: the CMS's own slug form (Unicode letters
+  and digits with single hyphens, ≤ 80), because the CMS makes Arabic slugs; `Safe::slug` (Latin only)
+  would drop them all.
+- **Bad CMS rows**: `Text::str`/`Text::strs` read only scalars from decoded JSON; snapshot slugs must be
+  strings; one row that fails is left out and logged (id and error class only) instead of failing every page.
+- **Forms**: an `Idempotency-Key` is bound to a keyed hash of the submission (different content: 422
+  `reused`); any 2xx is remembered, and a 2xx without a usable reference is `202 received`, never resent;
+  quiet newsletter answers that aren't 2xx are logged (401/403 with a hint); unknown fields are one
+  `_unknown` key; our middleware runs before `HandleCors`, so preflights are counted and get the headers.
+- **Secrets**: `Secrets::all` also covers APP_KEY's previous keys, the deploy hook (and its token) and the
+  CMS database password, compares trimmed, base64 and decoded forms, and the build token gets the same
+  weak/reuse checks.
+- **Limits**: 5,000 cues and 1 MB per caption file; CMS JSON over 4 MB isn't decoded.
+- **Schema check**: `site:check-cms-schema --require-v3` is part of every deploy (README) and runs hourly
+  from the scheduler (logs an error on failure); `CmsTables::missing()` no longer swallows `getViews()` errors.
+
 ## Left for others
 
 **DevOps** (README "DevOps checklist"): confirm MySQL 8.0 in production; create the user from

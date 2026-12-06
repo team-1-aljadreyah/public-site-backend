@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\PublicApi\Support;
 
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Output helpers shared by every endpoint.
@@ -31,6 +32,25 @@ final class Text
         }
 
         return $out;
+    }
+
+    /**
+     * A decoded CMS JSON value as a string: scalars only (an array or object becomes ''), so one
+     * malformed value can never turn into "Array to string conversion" and a 500 for every page.
+     */
+    public static function str(mixed $value): string
+    {
+        return is_scalar($value) ? (string) $value : '';
+    }
+
+    /**
+     * The scalar values of a decoded JSON list, as strings; anything else is dropped.
+     *
+     * @return list<string>
+     */
+    public static function strs(mixed $values): array
+    {
+        return array_values(array_map(strval(...), array_filter((array) $values, is_scalar(...))));
     }
 
     /** Columns named {prefix}_ar, {prefix}_en, ... on one row. */
@@ -91,9 +111,17 @@ final class Text
     }
 
     /** Decode a JSON column; anything invalid becomes $default. */
+    /** A JSON column longer than this is not decoded (bounded memory per column); the default is used. */
+    public const MAX_JSON_BYTES = 4 * 1024 * 1024;
+
     public static function json(?string $value, mixed $default = null): mixed
     {
         if ($value === null || $value === '') {
+            return $default;
+        }
+        if (strlen($value) > self::MAX_JSON_BYTES) {
+            Log::warning('A CMS JSON value was too large to read.', ['bytes' => strlen($value)]);
+
             return $default;
         }
         $decoded = json_decode($value, true);

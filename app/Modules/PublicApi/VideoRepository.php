@@ -47,6 +47,28 @@ final class VideoRepository
         return $this->load(fn (Builder $q) => $q->orderByDesc('media_assets.updated_at')->orderBy('media_videos.media_id')->limit(2000));
     }
 
+    /**
+     * Video ids attached to ANY content item, whatever its status (draft, scheduled, expired, …), or
+     * null when that can't be known: views mode without the public_site_video_links view, where the
+     * content_items view only has published rows. Callers must then show no unattached videos.
+     *
+     * @return array<string, true>|null
+     */
+    public function attachedIds(): ?array
+    {
+        $features = app(CmsFeatures::class);
+        $query = match (true) {
+            $features->videoLinks() => V::db()->table(CmsTables::VIDEO_LINKS_VIEW),
+            $features->viewsMode() => null,
+            default => V::db()->table('content_items')->whereNotNull('video_id'),
+        };
+        if ($query === null) {
+            return null;
+        }
+
+        return array_fill_keys(array_map('strval', $query->distinct()->pluck('video_id')->all()), true);
+    }
+
     /** @return array<string, array<string, mixed>> */
     private function load(callable $scope): array
     {

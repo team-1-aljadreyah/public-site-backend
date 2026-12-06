@@ -142,13 +142,13 @@ final class ContentFiles
     private function problemsFor(string $relative, array $data): array
     {
         $rules = $this->rules();
-        $key = preg_match('#^pages/[a-z0-9]+(?:-[a-z0-9]+)*\.json$#', $relative) ? 'pages/*' : $relative;
+        $key = preg_match('#^pages/[a-z0-9]+(?:-[a-z0-9]+)*\.json\z#', $relative) ? 'pages/*' : $relative;
         if (! isset($rules[$key])) {
             return ["content/{$relative}: unknown file (add rules in ContentFiles::rules())."];
         }
 
         $problems = [];
-        if ($key === 'pages/*' && preg_match('#^pages/(.+)\.json$#', $relative, $m) && (array_key_exists($m[1], CmsExtrasRepository::INFO_PAGES) || $m[1] === 'biography')) {
+        if ($key === 'pages/*' && preg_match('#^pages/(.+)\.json\z#', $relative, $m) && (array_key_exists($m[1], CmsExtrasRepository::INFO_PAGES) || $m[1] === 'biography')) {
             $problems[] = "content/{$relative}: the CMS manages this page; remove the file.";
         }
         foreach (Validator::make($data, $rules[$key])->errors()->all() as $message) {
@@ -189,7 +189,7 @@ final class ContentFiles
             'settings.json' => [
                 'staffEmailUrl' => ['nullable', 'string', $https],
                 // The person whose approved CMS record is the biography page (their CMS code, e.g. P-AB12CD).
-                'biographyPersonCode' => ['nullable', 'string', 'regex:/^P-[A-Z0-9]{1,20}$/'],
+                'biographyPersonCode' => ['nullable', 'string', 'regex:/^P-[A-Z0-9]{1,20}\z/'],
             ],
             'albums.json' => [
                 'albums' => 'present|array',

@@ -68,6 +68,7 @@ return [
         'quiet_seconds' => (int) env('DEPLOY_QUIET_SECONDS', 60),
         // ...but never wait longer than this while edits keep coming.
         'max_wait_seconds' => (int) env('DEPLOY_MAX_WAIT_SECONDS', 600),
+        // Seconds; clamped to 1-30 (DeployHook::timeout()).
         'timeout_seconds' => (int) env('DEPLOY_TIMEOUT', 10),
         // At most this many hook calls per UTC day (each is a Cloudflare build); php artisan
         // site:watch-changes --force still works past it.

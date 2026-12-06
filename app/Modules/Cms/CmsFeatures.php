@@ -74,6 +74,18 @@ final class CmsFeatures
         return $this->columns('media_videos', ['length', 'platform']);
     }
 
+    /** cPanel views mode: content_items is a view that holds published rows only. */
+    public function viewsMode(): bool
+    {
+        return $this->memo['viewsMode'] ??= $this->safely(static fn (): bool => in_array('content_items', self::views(), true));
+    }
+
+    /** The public_site_video_links view (views mode): the video ids of all content items. */
+    public function videoLinks(): bool
+    {
+        return $this->table(CmsTables::VIDEO_LINKS_VIEW);
+    }
+
     /** The public_site_videos view (created by `site:grants-sql`): library videos get their title. */
     public function videoTitles(): bool
     {

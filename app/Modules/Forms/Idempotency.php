@@ -6,6 +6,7 @@ namespace App\Modules\Forms;
 
 use App\Support\Exceptions\ApiException;
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
 
 /**
@@ -13,9 +14,11 @@ use Illuminate\Support\Facades\Cache;
  * once. The site sends an `Idempotency-Key` header (a random id made once per filled-in form, e.g.
  * crypto.randomUUID()); it is optional, and without it nothing changes.
  *
- * - First request with a key: forwarded once; the CMS's reference number is remembered for a day
- *   under a keyed hash of (form, key). Only the reference is kept, never the form's content.
- * - Same key again: the same reference, nothing forwarded.
+ * - First request with a key: forwarded once; for a day, a keyed hash of (form, key) remembers a
+ *   keyed hash of the submission and the CMS's reference. Never the form's content.
+ * - Same key, same submission: the same answer, nothing forwarded (also when the CMS accepted it
+ *   without a usable reference: then 202 "received", never a second filing).
+ * - Same key, different submission: 422 idempotencyKey = reused.
  * - Same key while the first is still being sent: 409 IN_PROGRESS (try again shortly).
  * The key also goes to the CMS inside the signed payload (`idempotencyKey`) so it can refuse a
  * duplicate on its side too (a note for the CMS owner: docs/intake-contract.md).
@@ -46,17 +49,35 @@ final class Idempotency
     }
 
     /**
-     * @param  callable(): array<string, mixed>  $send  forwards the form; returns the CMS's answer
-     * @return array<string, mixed>
+     * A keyed hash of what is being sent (the fields and each file's SHA-256), so one key can only
+     * ever stand for one submission.
+     *
+     * @param  array<string, mixed>  $fields
+     * @param  list<array{file: UploadedFile}>  $files
      */
-    public static function once(string $form, ?string $key, callable $send): array
+    public static function submission(string $form, array $fields, array $files = []): string
+    {
+        $hashes = array_map(static fn (array $f): string => (string) hash_file('sha256', (string) $f['file']->getRealPath()), $files);
+
+        return Limiter::digest((string) json_encode([$form, $fields, $hashes], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+    }
+
+    /**
+     * Sends once per key. What is remembered: the submission's hash and the CMS's reference, or no
+     * reference when the CMS accepted it (2xx) without a usable one; a retry is then not sent again.
+     * The same key with a different submission is 422 (idempotencyKey: reused).
+     *
+     * @param  callable(): array<string, mixed>  $send  forwards the form; returns the CMS's 2xx answer
+     * @return array<string, mixed> the CMS's answer, or ['reference' => ?string] for a repeat
+     */
+    public static function once(string $form, ?string $key, string $submission, callable $send): array
     {
         if ($key === null) {
             return $send();
         }
         $id = 'idem:'.$form.':'.Limiter::digest($form."\n".$key);
-        if (is_string($reference = Cache::get($id))) {
-            return ['reference' => $reference];
+        if (($seen = self::seen($id, $submission)) !== null) {
+            return $seen;
         }
 
         $lock = Cache::lock($id.':lock', self::LOCK_SECONDS);
@@ -64,17 +85,29 @@ final class Idempotency
             throw new ApiException(409, 'This form is already being sent. Please wait a moment.', 'IN_PROGRESS', headers: ['Retry-After' => '10']);
         }
         try {
-            if (is_string($reference = Cache::get($id))) {
-                return ['reference' => $reference];
+            if (($seen = self::seen($id, $submission)) !== null) {
+                return $seen;
             }
-            $answer = $send();
-            if (is_string($reference = Intake::reference($answer['reference'] ?? null))) {
-                Cache::put($id, $reference, self::REMEMBER_SECONDS);
-            }
+            $answer = $send(); // returns only on a 2xx answer: the CMS has it
+            Cache::put($id, ['submission' => $submission, 'reference' => Intake::reference($answer['reference'] ?? null)], self::REMEMBER_SECONDS);
 
             return $answer;
         } finally {
             $lock->release();
         }
+    }
+
+    /** @return array{reference: ?string}|null the remembered answer, null if this key wasn't used yet */
+    private static function seen(string $id, string $submission): ?array
+    {
+        $stored = Cache::get($id);
+        if (! is_array($stored) || ! is_string($stored['submission'] ?? null)) {
+            return null;
+        }
+        if (! hash_equals($stored['submission'], $submission)) {
+            throw ApiException::validation('Validation failed.', ['idempotencyKey' => 'reused']);
+        }
+
+        return ['reference' => Intake::reference($stored['reference'] ?? null)];
     }
 }

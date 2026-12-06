@@ -281,51 +281,142 @@ final class FormRules
      *   can't be checked without a full PDF parser;
      * - FlateDecode streams are inflated (bounded) and checked too; picture streams are skipped;
      *   any other filter (LZW, ASCII85, ASCIIHex, RunLength, Crypt, …) is refused.
+     * - Fail closed for anything we can't read for certain: a stream framed with a bare CR, a
+     *   /Filter that is indirect, not a plain name or array, or out of reach of its "obj" header,
+     *   /DecodeParms (predictors scramble the decoded text), data in an external file (/F), a direct
+     *   /Length that doesn't land on "endstream", and Flate data that doesn't decode completely.
      */
     public static function inertPdf(string $pdf): bool
     {
         if (strlen($pdf) > self::MAX_FILE_BYTES || self::pdfActive($pdf)) {
             return false;
         }
-        $names = self::pdfNames($pdf);
-        if (preg_match('#/(ObjStm|Encrypt)(?![A-Za-z0-9])#', $names)) {
+        if (preg_match('#/(ObjStm|Encrypt)(?![A-Za-z0-9])#', self::pdfNames($pdf))) {
             return false;
         }
 
+        // Fail closed: every stream must be framed the standard way, say exactly how it is encoded, and
+        // decode completely. Anything this scanner can't read with certainty is refused, never skipped.
         $budget = self::PDF_MAX_INFLATED;
         $offset = 0;
-        while (preg_match('/\bstream\r?\n/', $pdf, $m, PREG_OFFSET_CAPTURE, $offset)) {
-            $start = $m[0][1] + strlen($m[0][0]);
-            $end = strpos($pdf, 'endstream', $start);
-            if ($end === false) {
-                return false; // cut off: can't be checked
+        while (preg_match('/(?<![A-Za-z0-9])stream(?![A-Za-z0-9])/', $pdf, $m, PREG_OFFSET_CAPTURE, $offset)) {
+            $at = $m[0][1];
+            $start = match (true) {
+                substr($pdf, $at + 6, 2) === "\r\n" => $at + 8,
+                substr($pdf, $at + 6, 1) === "\n" => $at + 7,
+                default => null, // a bare CR or no line end: viewers disagree on where the data starts
+            };
+            $dict = self::pdfStreamDict($pdf, $at);
+            $filters = $dict === null ? null : self::pdfFilters($dict);
+            if ($start === null || $dict === null || $filters === null) {
+                return false;
             }
-            // The stream's dictionary is what comes before "stream", back to its "obj".
-            $head = substr($pdf, max(0, $m[0][1] - 2048), min(2048, $m[0][1]));
-            $objAt = strrpos($head, ' obj');
-            $dict = self::pdfNames($objAt === false ? $head : substr($head, $objAt));
-            $filters = preg_match('#/Filter\s*(\[[^\]]*\]|/[A-Za-z0-9]+)#', $dict, $f)
-                ? (preg_match_all('#/([A-Za-z0-9]+)#', $f[1], $fm) ? $fm[1] : []) : [];
+
+            $end = self::pdfStreamEnd($pdf, $dict, $start);
+            if ($end === null) {
+                return false;
+            }
             $data = substr($pdf, $start, $end - $start);
-            $offset = $end + 9;
+            $offset = (int) strpos($pdf, 'endstream', $end) + 9;
 
             if ($filters === [] || array_diff($filters, self::PDF_IMAGE_FILTERS) === []) {
                 continue; // plain (already checked with the file) or a picture
             }
-            if ($filters !== ['FlateDecode'] && $filters !== ['Fl']) {
-                return false; // a filter we don't read
+            if (($filters !== ['FlateDecode'] && $filters !== ['Fl'])
+                || preg_match('#/(DecodeParms|DP|FDecodeParms|FFilter|F)(?![A-Za-z0-9])#', $dict)) {
+                return false; // another filter, a predictor (rows that hide text), or data kept in another file
             }
-            $inflated = @gzuncompress(rtrim($data, "\r\n"), $budget) ?: @gzinflate(rtrim($data, "\r\n"), $budget);
-            if ($inflated === false) {
+            $inflated = self::inflate($data, $budget);
+            if ($inflated === null) {
                 return false;
             }
             $budget -= strlen($inflated);
-            if ($budget <= 0 || self::pdfActive($inflated)) {
+            if (self::pdfActive($inflated)) {
                 return false;
             }
         }
 
         return true;
+    }
+
+    /** The stream's own dictionary ("N G obj << … >>" right before "stream"), names decoded; null if not found. */
+    private static function pdfStreamDict(string $pdf, int $streamAt): ?string
+    {
+        $head = substr($pdf, max(0, $streamAt - 4096), min(4096, $streamAt));
+        if (! preg_match_all('/\d+\s+\d+\s+obj(?![A-Za-z0-9])/', $head, $objs, PREG_OFFSET_CAPTURE)) {
+            return null; // too far back (or no object at all): we can't tell which dictionary applies
+        }
+        $last = end($objs[0]);
+        $dict = trim(substr($head, $last[1] + strlen($last[0])));
+
+        return str_starts_with($dict, '<<') && str_ends_with($dict, '>>') ? self::pdfNames($dict) : null;
+    }
+
+    /**
+     * The stream's filters: [] for none, the names in order, or null when they can't be read for
+     * certain (an indirect "/Filter 9 0 R", something that isn't a name, or more than one /Filter).
+     *
+     * @return list<string>|null
+     */
+    private static function pdfFilters(string $dict): ?array
+    {
+        $count = preg_match_all('#/Filter(?![A-Za-z0-9])#', $dict);
+        if ($count === 0) {
+            return [];
+        }
+        if ($count !== 1 || ! preg_match('#/Filter(?![A-Za-z0-9])\s*(/[A-Za-z0-9]+|\[(?:\s*/[A-Za-z0-9]+)*\s*\])#', $dict, $f)) {
+            return null;
+        }
+        preg_match_all('#/([A-Za-z0-9]+)#', $f[1], $names);
+
+        return $names[1];
+    }
+
+    /** Where the stream's data ends: from a direct /Length (which must land on "endstream"), else at "endstream". */
+    private static function pdfStreamEnd(string $pdf, string $dict, int $start): ?int
+    {
+        if (preg_match('#/Length(?![A-Za-z0-9])\s*(\d+)(\s+\d+\s+R)?#', $dict, $l) && ! isset($l[2])) {
+            $end = $start + (int) $l[1];
+
+            return $end <= strlen($pdf) && preg_match('/\A(?:\r\n|\r|\n)?endstream/', substr($pdf, $end, 11)) ? $end : null;
+        }
+        $end = strpos($pdf, 'endstream', $start);
+        if ($end === false) {
+            return null; // cut off: can't be checked
+        }
+        // The end-of-line before "endstream" is not part of the data.
+        foreach (["\r\n", "\n", "\r"] as $eol) {
+            if ($end - strlen($eol) >= $start && substr($pdf, $end - strlen($eol), strlen($eol)) === $eol) {
+                return $end - strlen($eol);
+            }
+        }
+
+        return $end;
+    }
+
+    /** Decodes zlib data completely (to its end marker, with nothing left over) within $budget bytes; else null. */
+    private static function inflate(string $data, int $budget): ?string
+    {
+        $context = inflate_init(ZLIB_ENCODING_DEFLATE);
+        if ($context === false || $data === '') {
+            return null;
+        }
+        $out = '';
+        foreach (str_split($data, 8192) as $chunk) {
+            $part = @inflate_add($context, $chunk, ZLIB_SYNC_FLUSH);
+            if ($part === false) {
+                return null;
+            }
+            $out .= $part;
+            if (strlen($out) > $budget) {
+                return null; // too big to check
+            }
+            if (inflate_get_status($context) === ZLIB_STREAM_END) {
+                break;
+            }
+        }
+
+        return inflate_get_status($context) === ZLIB_STREAM_END && inflate_get_read_len($context) === strlen($data) ? $out : null;
     }
 
     private static function pdfActive(string $bytes): bool
@@ -342,12 +433,8 @@ final class FormRules
     /** @return array<string, string> */
     private static function unknown(array $in, array $allowed): array
     {
-        $errors = [];
-        foreach (array_diff(array_keys($in), $allowed) as $key) {
-            $errors[mb_substr((string) $key, 0, 40)] = 'unknown';
-        }
-
-        return $errors;
+        // One fixed key: field names the visitor made up are never echoed back.
+        return array_diff(array_keys($in), $allowed) === [] ? [] : ['_unknown' => 'unknown'];
     }
 
     private static function clean(mixed $v, bool $multiline): string

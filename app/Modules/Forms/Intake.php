@@ -122,6 +122,13 @@ final class Intake
             return is_array($json) ? $json : [];
         }
         if ($quiet && $status < 500) {
+            // The visitor still gets 202, but someone must see it: a 401/403 means the CMS rejected
+            // our signature (a rotated key, clock skew) and real sign-ups are being lost.
+            Log::warning('Form intake answered without success (the visitor was told "pending").', [
+                'kind' => $kind, 'status' => $status,
+                ...(in_array($status, [401, 403], true) ? ['hint' => 'signature or intake key rejected'] : []),
+            ]);
+
             return [];
         }
         if ($status === 422) {

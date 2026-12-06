@@ -8,6 +8,7 @@ use App\Modules\Cms\CmsFeatures;
 use App\Modules\Cms\CmsTables;
 use App\Modules\Cms\PublicVisibility as V;
 use App\Modules\ContentFiles\ContentFiles;
+use App\Modules\PublicApi\VideoRepository;
 use Carbon\CarbonInterface;
 
 /**
@@ -134,6 +135,9 @@ final class ChangeFingerprint
             $parts['mediaLibrary'] = sha1((string) json_encode($db->table(CmsTables::MEDIA_VIEW)->orderBy('id')
                 ->get(['id', 'storage_key', 'width', 'height', 'name', 'size', 'updated_at'])->all()));
         }
+        // Which videos are attached to an item (any status) decides what /public/videos lists.
+        $attached = app(VideoRepository::class)->attachedIds();
+        $parts['videoLinks'] = $attached === null ? null : sha1(implode("\n", array_keys($attached)));
         if ($f->videoTitles()) {
             $parts['videoTitles'] = sha1((string) json_encode($db->table(CmsTables::VIDEO_VIEW)->orderBy('id')->get(['id', 'title'])->all()));
         }

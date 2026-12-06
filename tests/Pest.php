@@ -92,3 +92,11 @@ function cmsTranslation(string $contentId, string $lang, CarbonInterface $now, a
         'updated_at' => ts($now->copy()->subHour()),
     ], $overrides));
 }
+
+/** One PDF stream object with a correct /Length (unless $dict sets its own). */
+function pdfStream(int $n, string $dict, string $data, string $eol = "\n", string $before = "\n"): string
+{
+    $length = str_contains($dict, '/Length') ? '' : '/Length '.strlen($data).' ';
+
+    return "{$n} 0 obj << {$length}{$dict} >>\nstream{$eol}{$data}{$before}endstream endobj";
+}

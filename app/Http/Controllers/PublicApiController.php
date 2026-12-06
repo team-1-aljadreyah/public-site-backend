@@ -18,6 +18,7 @@ use App\Support\Exceptions\ApiException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Log;
 
 /**
  * The read-only API for the public site's build. Shapes: docs/backend.md.
@@ -94,20 +95,20 @@ class PublicApiController extends Controller
     }
 
     /**
-     * GET /public/videos: public, playable library videos that are NOT attached to a public item
-     * (an attached video comes with its item in /public/content). Newest first.
+     * GET /public/videos: public, playable library videos attached to NO content item at all. A video
+     * attached to any item, whatever the item's status (draft, scheduled, expired), is left out: it
+     * appears with its item in /public/content when, and only while, the item is public.
+     * If the attached videos can't be known (views mode without public_site_video_links), none is listed.
      */
     public function videos(Request $request): JsonResponse
     {
         ['page' => $page] = $this->listQuery($request);
 
-        $attached = [];
-        foreach ($this->content->index(now()) as $r) {
-            if ($r['videoId'] !== null) {
-                $attached[$r['videoId']] = true;
-            }
+        $attached = $this->videos->attachedIds();
+        if ($attached === null) {
+            Log::warning('The public_site_video_links view is missing: /public/videos lists nothing. Run php artisan site:grants-sql.');
         }
-        $library = array_diff_key($this->videos->library(), $attached);
+        $library = $attached === null ? [] : array_diff_key($this->videos->library(), $attached);
         [$pageIds, $meta] = $this->paginate(array_keys($library), $page);
 
         return response()->json(['videos' => array_map(static fn (string $id): array => $library[$id], $pageIds), ...$meta]);
