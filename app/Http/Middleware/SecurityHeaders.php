@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Middleware;
 
 use Closure;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -13,6 +14,12 @@ class SecurityHeaders
     public function handle(Request $request, Closure $next): Response
     {
         $response = $next($request);
+
+        // This API never redirects (an open redirect needs only one 3xx with a Location). Whatever
+        // would have answered 3xx — a framework default, a future route, a bug — answers 404 instead.
+        if ($response->isRedirection()) {
+            $response = new JsonResponse(['message' => 'Not found.', 'code' => 'NOT_FOUND'], 404);
+        }
 
         $response->headers->set('X-Content-Type-Options', 'nosniff');
         $response->headers->set('X-Frame-Options', 'DENY');

@@ -37,7 +37,8 @@ final class Intake
     {
         $key = (string) config('site.forms.intake_key', '');
 
-        return strlen($key) >= self::KEY_MIN_LENGTH ? $key : null;
+        // Long, not a repeated pattern, and used for nothing else (not APP_KEY, the build token, …).
+        return strlen($key) >= self::KEY_MIN_LENGTH && ! Secrets::weak($key) && ! Secrets::reused($key, 'intake') ? $key : null;
     }
 
     public static function configured(): bool
@@ -54,9 +55,12 @@ final class Intake
     /**
      * @param  array<string, mixed>  $fields
      * @param  list<array{file: UploadedFile, name: string, mime: string, size: int}>  $files
-     * @return array<string, mixed> the CMS's JSON answer (2xx)
+     * @param  ?string  $idempotencyKey  the site's Idempotency-Key, passed on inside the signed payload
+     * @param  bool  $quiet  any CMS answer below 500 counts as done (newsletter sign-up: the visitor
+     *                       must not learn whether an address is already subscribed or limited)
+     * @return array<string, mixed> the CMS's JSON answer (2xx; [] for a quiet non-2xx answer)
      */
-    public function send(string $kind, array $fields, array $files = []): array
+    public function send(string $kind, array $fields, array $files = [], ?string $idempotencyKey = null, bool $quiet = false): array
     {
         $base = self::baseUrl();
         $key = self::key();
@@ -72,11 +76,13 @@ final class Intake
                 'sha256' => (string) hash_file('sha256', (string) $f['file']->getRealPath())];
         }
         $payload = (string) json_encode(
-            ['kind' => $kind, 'submittedAt' => now()->utc()->format('Y-m-d\TH:i:s\Z'), 'fields' => $fields] + ($files !== [] ? ['files' => $manifest] : []),
+            ['kind' => $kind, 'submittedAt' => now()->utc()->format('Y-m-d\TH:i:s\Z'), 'fields' => $fields]
+                + ($files !== [] ? ['files' => $manifest] : [])
+                + ($idempotencyKey !== null ? ['idempotencyKey' => $idempotencyKey] : []),
             JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR
         );
         $timestamp = now()->getTimestamp();
-        $nonce = bin2hex(random_bytes(16));
+        $nonce = bin2hex(random_bytes(16)); // 128 bits from the OS CSPRNG, new for every request
 
         $request = Http::withHeaders([
             'X-Intake-Timestamp' => (string) $timestamp,
@@ -103,17 +109,20 @@ final class Intake
             throw self::failed($kind, 0);
         }
 
-        return $this->answer($kind, $response);
+        return $this->answer($kind, $response, $quiet);
     }
 
     /** @return array<string, mixed> */
-    private function answer(string $kind, Response $response): array
+    private function answer(string $kind, Response $response, bool $quiet): array
     {
         $status = $response->status();
         if ($status >= 200 && $status < 300) {
             $json = $response->json();
 
             return is_array($json) ? $json : [];
+        }
+        if ($quiet && $status < 500) {
+            return [];
         }
         if ($status === 422) {
             // Pass on only field => code pairs we know; never the CMS's messages.

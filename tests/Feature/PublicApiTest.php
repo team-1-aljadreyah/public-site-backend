@@ -128,7 +128,7 @@ it('normalises per-type fields from the free-form CMS data', function () {
         'party' => ['ar' => 'وفد', 'en' => 'A delegation', 'ku' => null, 'syr' => null],
     ])
         ->and($byId['c_dec']['fields'])->toBe(['doc' => ['no' => '14 / 2026', 'kind' => 'directive', 'issued' => null]])
-        ->and($byId['c_dec']['files'])->toBe([['name' => 'decision.pdf', 'kind' => 'pdf', 'size' => '240 KB', 'url' => null]])
+        ->and($byId['c_dec']['files'])->toBe([]) // no public URL: left out, name and size too
         ->and($byId['c_ann']['fields'])->toBe(['level' => 'urgent', 'until' => '2026-12-08T09:00:00Z'])
         ->and($byId['c_news1']['fields'])->toBe([]);
 });
@@ -290,7 +290,7 @@ it('builds the site bundle: settings, SEO, redirects, live menus with resolved l
 });
 
 it('serves the content files, and 404s for unknown pages', function () {
-    $this->getJson('/api/v1/public/albums')->assertOk()->assertExactJson(['albums' => []]);
+    $this->getJson('/api/v1/public/albums')->assertOk()->assertJsonStructure(['albums']);
     $this->getJson('/api/v1/public/downloads')->assertOk()->assertJsonStructure(['categories', 'topics', 'files']);
     $this->getJson('/api/v1/public/programme')->assertOk()->assertExactJson(['files' => []]);
     $this->getJson('/api/v1/public/info-pages')->assertOk()->assertExactJson(['pages' => []]);

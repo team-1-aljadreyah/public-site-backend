@@ -7,6 +7,7 @@ namespace App\Modules\PublicApi;
 use App\Modules\Cms\CmsFeatures;
 use App\Modules\Cms\CmsTables;
 use App\Modules\Cms\PublicVisibility as V;
+use App\Modules\ContentFiles\ContentFiles;
 use App\Modules\PublicApi\Support\Safe;
 use App\Modules\PublicApi\Support\Text;
 use Carbon\CarbonInterface;
@@ -111,8 +112,23 @@ final class CmsExtrasRepository
     }
 
     /**
-     * Redirects for the site's _redirects file. The CMS accepts "//host" targets; we don't:
-     * every from/to goes through the same rules as everything else, and bad ones are dropped.
+     * First path segments (after an optional /{lang}) that are real pages of the site: a redirect
+     * from them would hide the page (the petitions or contact form most of all), so it is dropped.
+     */
+    public const RESERVED_PATHS = [...SiteRepository::SECTIONS, 'petitions', 'contact', 'newsletter', 'social',
+        'citizen-affairs', 'faq', 'media-kit', 'accessibility', 'api', '_next', 'cdn-cgi', 'sitemap.xml', 'robots.txt'];
+
+    /** A plain site path: segments of letters, digits and . _ ~ % - (no *, :, ?, #, //, \ or ..). */
+    private const REDIRECT_PATH = '#^/(?:[A-Za-z0-9._~%-]+(?:/[A-Za-z0-9._~%-]+)*/?)?$#';
+
+    /**
+     * Redirects for the site's _redirects file (Cloudflare Pages). The CMS accepts more than we do;
+     * every rule must pass all of these or it is dropped:
+     * - from: a plain site path; not "/", not a language root, not a real page (RESERVED_PATHS or a
+     *   content/pages file), no wildcard (*), no placeholder (:name), no query;
+     * - to: a plain site path (a query is allowed), or https:// to a host in SITE_REDIRECT_HOSTS
+     *   (the public site's own host by default); never "//host", "/\host", http://, *, :name;
+     * - status 301 or 302; from ≠ to.
      *
      * @return list<array{from: string, to: string, status: int}>
      */
@@ -124,14 +140,83 @@ final class CmsExtrasRepository
 
         $out = [];
         foreach (V::db()->table('seo_redirects')->orderBy('from_path')->limit(5000)->get(['from_path', 'to_path', 'code']) as $row) {
-            $from = Safe::href($row->from_path);
-            $to = Safe::href($row->to_path);
+            $from = self::redirectFrom($row->from_path);
+            $to = self::redirectTo($row->to_path);
             $status = (int) $row->code;
-            $sitePath = static fn (?string $p): bool => $p !== null && str_starts_with($p, '/');
-            if (! $sitePath($from) || $to === null || str_starts_with($to, 'mailto:') || ! in_array($status, [301, 302], true)) {
+            if ($from === null || $to === null || $from === $to || ! in_array($status, [301, 302], true)) {
                 continue;
             }
             $out[] = ['from' => $from, 'to' => $to, 'status' => $status];
+        }
+
+        return $out;
+    }
+
+    public static function redirectFrom(mixed $value): ?string
+    {
+        $path = is_string($value) ? trim(Safe::visible($value)) : null;
+        if ($path === null || strlen($path) > 500 || ! self::plainPath($path)) {
+            return null;
+        }
+        $segments = array_values(array_filter(explode('/', strtolower(rawurldecode($path))), static fn (string $s): bool => $s !== ''));
+        if (isset($segments[0]) && in_array($segments[0], Text::LANGS, true)) {
+            array_shift($segments);
+        }
+        $first = $segments[0] ?? null;
+        if ($first === null || in_array($first, self::RESERVED_PATHS, true) || in_array($first, self::pageFiles(), true)) {
+            return null; // the home page, a language root, or a real page
+        }
+
+        return $path;
+    }
+
+    public static function redirectTo(mixed $value): ?string
+    {
+        $to = is_string($value) ? trim(Safe::visible($value)) : null;
+        if ($to === null || strlen($to) > 1000) {
+            return null;
+        }
+        if (str_starts_with($to, '/')) {
+            $path = (string) strtok($to, '?');
+            $query = str_contains($to, '?') ? substr($to, strlen($path) + 1) : '';
+
+            return self::plainPath($path) && preg_match('#^[A-Za-z0-9._~%=&+-]*$#', $query) ? $to : null;
+        }
+        $url = Safe::httpsUrl($to);
+        if ($url === null || preg_match('#[*\\\\]|/:[A-Za-z]|@#', substr($url, 8))) {
+            return null;
+        }
+        $host = strtolower((string) parse_url($url, PHP_URL_HOST));
+
+        return in_array($host, self::redirectHosts(), true) ? $url : null;
+    }
+
+    /** REDIRECT_PATH, also once %-decoded: no "..", "//", "\\", "*" or ":" hidden as %2e%2e, %2f, %5c, %2a, %3a. */
+    private static function plainPath(string $path): bool
+    {
+        $decoded = rawurldecode($path);
+
+        return preg_match(self::REDIRECT_PATH, $path) === 1 && ! str_contains($decoded, '..')
+            && ! preg_match('#//|[\\\\*:\s<>"\'`]#', $decoded) && mb_check_encoding($decoded, 'UTF-8');
+    }
+
+    /** @return list<string> hosts an off-site redirect may go to (lower case) */
+    public static function redirectHosts(): array
+    {
+        $hosts = array_map(static fn (string $h): string => strtolower(trim($h)), explode(',', (string) config('site.redirect_hosts', '')));
+        $hosts[] = strtolower((string) parse_url((string) config('site.public_url', ''), PHP_URL_HOST));
+
+        return array_values(array_filter(array_unique($hosts), static fn (string $h): bool => preg_match('/^[a-z0-9.-]{1,253}$/', $h) === 1));
+    }
+
+    /** @return list<string> names of the content/pages/*.json pages */
+    private static function pageFiles(): array
+    {
+        $out = [];
+        foreach (app(ContentFiles::class)->all() as $relative) {
+            if (preg_match('#^pages/([a-z0-9-]+)\.json$#', $relative, $m)) {
+                $out[] = $m[1];
+            }
         }
 
         return $out;
@@ -177,11 +262,11 @@ final class CmsExtrasRepository
             }
         }
         // A linked committee only if it is live, by its public slug.
-        $committees = V::liveCommittees()->get(['committee_id', 'slug'])->pluck('slug', 'committee_id')->all();
+        $committees = array_filter(V::liveCommittees()->get(['committee_id', 'slug'])->pluck('slug', 'committee_id')->all(), static fn ($s): bool => Safe::slug($s) !== null);
 
         $out = [];
         foreach ($versions as $v) {
-            $slug = is_string($v->slug) && preg_match('/^[a-z0-9]+(?:-[a-z0-9]+)*$/', $v->slug) ? $v->slug : null;
+            $slug = Safe::slug($v->slug);
             $out[] = [
                 'id' => $v->programme_id,
                 'slug' => $slug,

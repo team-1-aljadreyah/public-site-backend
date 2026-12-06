@@ -94,9 +94,12 @@ MYSQL_IT_HOST=127.0.0.1 MYSQL_IT_PORT=33068 MYSQL_IT_PASSWORD=root-local-only ph
 
 ## DevOps checklist
 
-- [ ] Confirm the production engine and version: `SELECT VERSION();` should start with `8.0` (MySQL 8+,
-      the engine this app is built and tested for). The CMS owner reported MariaDB 10.11.20 on the live
-      server: if so, tell us; the read-only check below then uses `@@session.tx_read_only`.
+- [ ] **Required before the first deploy:** run `SELECT VERSION();` on the live CMS database and confirm
+      it is **MySQL 8.0 or newer**. This app supports MySQL 8.0+ only; **MariaDB is not supported**. The CMS
+      owner earlier reported MariaDB 10.11.20 on the live server, so check this first.
+      `php artisan site:check-cms-schema` fails with a message naming the server it found if it isn't
+      MySQL 8.0+; the running API keeps working but logs a warning naming the server (at most once an
+      hour). Don't go live until this step passes.
 - [ ] **Pick the setup that fits the hosting** (`php artisan site:grants-sql --help`):
   - **Own server / root access** (`--mode=grants`, default): a MySQL admin creates the read-only user with
     column-level grants, the settings view and the public-media view. Host `localhost` if this app runs
@@ -179,9 +182,9 @@ MYSQL_IT_HOST=127.0.0.1 MYSQL_IT_PORT=33068 MYSQL_IT_PASSWORD=root-local-only ph
 - [ ] PHP limits for petitions (MultiPHP INI Editor): `upload_max_filesize = 5M`, `post_max_size = 16M`,
       `max_file_uploads = 5` or more, `file_uploads = On`. Uploads live only in PHP's temp folder for the
       request; nothing is kept. The per-IP form limits need the real client IP (see the proxy item above).
-- [ ] Facebook videos: only the office's own page's videos are served. The page is taken from the
-      Facebook link in the CMS's live **social** menu, so nothing has to be set; `SITE_FACEBOOK_PAGES`
-      (comma-separated) adds more, e.g. the page's number if its video links use it. Leave `SITE_FACEBOOK_REELS=false` unless the team decides to accept reel
+- [ ] Facebook videos: only the office's own page's videos are served. Set `SITE_FACEBOOK_PAGES`
+      (comma-separated handles or page numbers, e.g. the page's number if its video links use it); empty =
+      no Facebook videos. The CMS's social menu does not add pages (editors can't widen the allowlist). Leave `SITE_FACEBOOK_REELS=false` unless the team decides to accept reel
       links (a reel address doesn't say which page it belongs to).
 - [ ] Set `biographyPersonCode` in `content/settings.json` (by pull request) to the CMS code (`P-…`) of the
       person whose approved record is the biography page.

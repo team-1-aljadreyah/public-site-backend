@@ -37,6 +37,49 @@ per-client limit (30/min) that never affects the build.
 - No CORS headers, even on preflight. Regexes are linear (no ReDoS). Video embeds are rebuilt from the
   Rumble id only. The rebuild hook has no HTTP path at all.
 
+## Audit 2026-12-06 (Cloudflare security-audit skill, quick run) and fixes
+
+Leads, deferred units and hardening notes of that run, as fixed here (tests: `tests/Feature/AuditFixesTest.php`
+and the "security audit fixes" block of `tests/Feature/FormsTest.php`):
+
+- **Bad dates never fail a request or a build.** `Text::iso`, `Text::date` and `Fields::dateOrNull` check
+  the shape and `checkdate` and catch parse errors: a bad `until` is `null`, the announcements, content
+  list and sitemap still answer 200.
+- **Per-phone / per-e-mail limits can't lock a citizen out.** Keyed on value + IP (or /64), reserved
+  before the forward and given back if it fails, so only forms the CMS accepted count. Turnstile is on by
+  default (missing or misspelt setting = on).
+- **Newsletter enumeration.** Sign-up answers `202 pending` for every CMS answer below 500 (422 duplicate,
+  429, …) and when our own per-address limit is reached; only a CMS failure is 502.
+- **Rate-limit race.** Check and count run under a cache lock (`Limiter`), also for the global
+  untrusted-request limit; tested with 12 parallel processes on the file cache (exactly 3 of 12 pass).
+- **PDF check.** `#xx` name escapes decoded; `/ObjStm`, `/Encrypt` and non-Flate compressed streams
+  refused (pictures excepted); Flate streams inflated (bounded) and checked; `/OpenAction /URI
+  /SubmitForm /GoToR /GoToE /ImportData` added to the refused names.
+- **Fail closed on schema detection.** A failing `CmsFeatures` check is `503 CMS_UNAVAILABLE`, never
+  "feature off" (which could have put noindex items in the sitemap).
+- **Separate secrets.** `FORMS_LIMITER_KEY` (≥ 32 characters) for limiter and idempotency hashes, never
+  `APP_KEY`; the intake key and limiter key are refused when weak (fewer than 10 different characters) or
+  equal to another secret (APP_KEY, build token, intake, limiter, Turnstile). Nonce: 128 bits from
+  `random_bytes`, new per request. Without a valid limiter key the forms answer 503.
+- **Deploy state** written atomically (temp file + rename); a corrupt file forces a rebuild. At most
+  `DEPLOY_MAX_PER_DAY` (48) hook calls per UTC day; `--force` still works.
+- **Safe defaults**: `CACHE_STORE=file`, `LOG_LEVEL=warning`, debug only with `APP_ENV=local` and
+  `APP_DEBUG=true`. CI actions pinned to commit SHAs.
+- **Resubmits**: optional `Idempotency-Key`; one forward per key, the reference remembered 24 h (only the
+  reference); the key goes to the CMS in the signed payload.
+- **Private attachments** are left out completely (no name or size). Sitemap: committee slugs checked,
+  XML-invalid characters stripped. Facebook allowlist only from `SITE_FACEBOOK_PAGES` (the CMS social
+  menu no longer widens it). `/public/settings`: active categories only, tags on public items only.
+- **Body HTML**: every attribute double-quoted and escaped, U+00A0/U+000B/U+000C/U+FEFF/U+2028/U+2029/U+0085/U+200B
+  removed from attribute values and URLs; checked against a strict tag parser and the site's own regex.
+- **Redirects**: `from` must be a plain path that isn't `/`, a language root or a real page (petitions,
+  contact, sections, info and content pages); no `*`, `:name`, query, `//`, `\`, `..` (also %-encoded);
+  `to` a plain site path or https to the site's host / `SITE_REDIRECT_HOSTS`; `from` ≠ `to`.
+- **Slugs** match `^[a-z0-9-]{1,100}$` (no leading, trailing or double hyphens). **No 3xx**: any redirect
+  becomes 404 (`SecurityHeaders`), `DirectorySlash Off` in both `.htaccess` (checked by `tests/apache/check.sh`).
+- **Not changed yet**: committees and programme files ignoring the parent `published_at` (waiting for the
+  CMS owner's answer on what withdraw does).
+
 ## Left for others
 
 **DevOps** (README "DevOps checklist"): confirm MySQL 8.0 in production; create the user from
@@ -57,7 +100,9 @@ hand-over message.
 ## Not checked
 
 - Real cPanel/LiteSpeed behaviour and the production `php.ini` (Apache was tested in Docker).
-- MariaDB (only MySQL 8.0 is tested).
+- MariaDB: not supported (decision 2026-12-06: MySQL 8.0+ only). `site:check-cms-schema` fails on any
+  other server, naming it; the running API logs a warning. The live server's engine is still to be
+  confirmed by DevOps (the CMS owner reported MariaDB 10.11.20).
 - Behaviour behind a reverse proxy (all clients would share one rate-limit bucket; see checklist).
 - The frontend's future API client (doesn't exist yet): token handling at build time and how
   `_redirects` gets written.

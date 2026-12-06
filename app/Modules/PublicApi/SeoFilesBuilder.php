@@ -111,8 +111,8 @@ final class SeoFilesBuilder
         // 3. Live committees (/{lang}/committees/{slug})
         if (! in_array('committees', $excluded, true)) {
             foreach ($this->site->committees($now) as $committee) {
-                $slug = $committee['slug'] ?? null;
-                if (! is_string($slug) || $slug === '') {
+                $slug = Safe::slug($committee['slug'] ?? null);
+                if ($slug === null) {
                     continue;
                 }
                 $images = $this->singleImageList($committee['image']['src'] ?? null, $committee['name'] ?? null);
@@ -138,8 +138,8 @@ final class SeoFilesBuilder
 
             $section = (string) ($record['section'] ?? 'news');
             $type = (string) ($record['type'] ?? 'news');
-            $slug = (string) ($record['slug'] ?? '');
-            if ($slug === '' || in_array($section, $excluded, true)) {
+            $slug = Safe::slug($record['slug'] ?? null);
+            if ($slug === null || in_array($section, $excluded, true)) {
                 continue;
             }
 
@@ -187,7 +187,7 @@ final class SeoFilesBuilder
                     continue;
                 }
                 $slug = is_string($album['slug'] ?? null) ? $album['slug'] : '';
-                if ($slug === '' || ! preg_match('/^[a-z0-9]+(?:-[a-z0-9]+)*$/', $slug)) {
+                if (Safe::slug($slug) === null) {
                     continue;
                 }
                 $images = $this->albumImages($album);
@@ -576,6 +576,17 @@ final class SeoFilesBuilder
         }
     }
 
+    /**
+     * Text that XML 1.0 allows: control characters (other than tab and newlines), lone surrogates and
+     * U+FFFE/U+FFFF out, invalid UTF-8 replaced. CMS titles can hold anything; the sitemap must stay valid.
+     */
+    public static function xmlText(string $value): string
+    {
+        $value = mb_scrub($value, 'UTF-8');
+
+        return (string) preg_replace('/[^\x{9}\x{A}\x{D}\x{20}-\x{D7FF}\x{E000}-\x{FFFD}\x{10000}-\x{10FFFF}]/u', '', $value);
+    }
+
     /** @param list<array<string, mixed>> $entries */
     private function renderXml(array $entries): string
     {
@@ -592,7 +603,7 @@ final class SeoFilesBuilder
 
         foreach ($entries as $entry) {
             $w->startElement('url');
-            $w->writeElement('loc', $entry['loc']);
+            $w->writeElement('loc', self::xmlText($entry['loc']));
             $w->writeElement('lastmod', $entry['lastmod']);
             $w->writeElement('changefreq', $entry['changefreq']);
             $w->writeElement('priority', $entry['priority']);
@@ -601,18 +612,18 @@ final class SeoFilesBuilder
                 $w->startElement('xhtml:link');
                 $w->writeAttribute('rel', 'alternate');
                 $w->writeAttribute('hreflang', $alt['hreflang']);
-                $w->writeAttribute('href', $alt['href']);
+                $w->writeAttribute('href', self::xmlText($alt['href']));
                 $w->endElement();
             }
 
             foreach ($entry['images'] as $img) {
                 $w->startElement('image:image');
-                $w->writeElement('image:loc', $img['loc']);
+                $w->writeElement('image:loc', self::xmlText($img['loc']));
                 if ($img['title'] !== null) {
-                    $w->writeElement('image:title', $img['title']);
+                    $w->writeElement('image:title', self::xmlText($img['title']));
                 }
                 if ($img['caption'] !== null) {
-                    $w->writeElement('image:caption', $img['caption']);
+                    $w->writeElement('image:caption', self::xmlText($img['caption']));
                 }
                 $w->endElement();
             }

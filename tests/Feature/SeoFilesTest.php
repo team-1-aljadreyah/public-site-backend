@@ -21,6 +21,9 @@ afterEach(function () {
 });
 
 it('builds a valid multilingual and image XML sitemap respecting exclusions and noindex', function () {
+    if (cmsBelowV3()) {
+        $this->markTestSkipped('Uses the live CMS media columns (v3).');
+    }
     cms()->table('cms_settings')->insert([
         ['group_key' => 'languages', 'value_json' => json_encode(['order' => ['ar', 'en', 'ku', 'syr'], 'enabled' => ['ar', 'en', 'ku']]), 'secret_encrypted' => null],
     ]);

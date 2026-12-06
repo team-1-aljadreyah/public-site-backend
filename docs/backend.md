@@ -137,7 +137,7 @@ Content-Security-Policy (§8) is still recommended as a second layer. Style the 
 | File `url` | `https://host/…` in the public media bucket | `null` |
 | Menu and homepage link `href` | a known section (`/`, `/news`, …), `/news/{slug}` of public content, or `https://host/…` | the item is dropped |
 | Social links, people `website`, album and download URLs | `https://host/…` | dropped / `null` |
-| Redirects `from` / `to` | `from` a site path; `to` a site path or `https://host/…`; status 301 or 302 | that redirect is dropped |
+| Redirects `from` / `to` | `from` a plain site path that isn't `/`, a language root or a real page (petitions, contact, every section, info and content pages), no `*`, `:name` or query; `to` a plain site path or `https://` to the site's own host or `SITE_REDIRECT_HOSTS` (never `//host`, `/\host`, `http://`, `*`, `:name`); status 301 or 302; `from` ≠ `to` | that redirect is dropped |
 | Videos | Rumble embed/page links, or the office's own Facebook page (§3.3) | the video is `null` |
 
 `https://host` means a plain host name: `https://user@host`, spaces, quotes and `<>` are refused. Plain
@@ -212,7 +212,7 @@ type ContentItem = {
   photos: Image[];                 // the album after the cover, in order (CMS C100): public pictures only, at most 30
   texts: Record<Lang, Texts | null>;   // ar always; others null when not public
   fields: Fields;                  // per type, below
-  files: { name: string; kind: string | null; size: string | null; url: string | null }[];   // url: public https only; null for a private file or none
+  files: { name: string; kind: string | null; size: string | null; url: string }[];   // public files only (https url); private ones are left out
   video: Video | null;             // §3.3
   people: { personId: string; role: "participant" | "speaker" | "mentioned" }[];   // → /public/people, approved only
 };
@@ -228,8 +228,8 @@ type Fields =
 
 `?type=` takes a `CmsType`; `?page=` a page number. Anything else: `422`. A decision's attached file is
 `files[0]` (name, size, `url`). The CMS stores `url` as `https://<storage>/public/…` for a public file
-and as its logged-in `/api/v1/media/{id}/download` path for a private one: only `https://` addresses are
-returned, so a private file's `url` is `null` (show the name without a link).
+and as its logged-in `/api/v1/media/{id}/download` path for a private one: only files with an `https://`
+address are returned. A private file is left out completely (not even its name or size).
 
 ### 3.2 `GET /public/content/{slug}` → `ContentItem` with `texts[lang].body`
 
@@ -254,7 +254,7 @@ type Video = {
 ```
 
 - **Rumble**: only when the CMS has verified the embed address. Build the player only from `rumbleId`.
-- **Facebook** (spec §4, CMS C101): only videos of the office's own page (the Facebook link in the CMS's live social menu, plus `SITE_FACEBOOK_PAGES`):
+- **Facebook** (spec §4, CMS C101): only videos of the office's own page (`SITE_FACEBOOK_PAGES` on this server only; the CMS's social menu does not widen it):
   `https://www.facebook.com/<office page>/videos/<digits>`, also as the CMS stores it with a title
   segment (`/videos/<title>/<digits>`), tracking query strings or an `m.`/`web.` host; `url` is always
   returned clean as `https://www.facebook.com/<page>/videos/<digits>`. Reel links (`/reel/<digits>`)
@@ -288,8 +288,8 @@ type Settings = {   // GET /public/settings
   seo: { titleTemplate: L; defaultDescription: L; shareImage: Image | null; sitemapExcluded: string[] };   // v2; template placeholders {title} and {site}
   redirects: { from: string; to: string; status: 301 | 302 }[];             // v2 → public/_redirects
   social: { platform: Platform; handle: L; url: string }[];                  // the official accounts (CMS C102), from the live social menu
-  categories: { id: string; parentId: string | null; order: number; active: boolean; name: L; slug: L }[];
-  tags: { id: string; name: L; slug: L }[];
+  categories: { id: string; parentId: string | null; order: number; active: boolean; name: L; slug: L }[]; // active only (and an active parent)
+  tags: { id: string; name: L; slug: L }[];                                 // only tags on a public item
 };
 type Menus = { menus: { main: MenuItem[]; footer: MenuItem[]; social: MenuItem[] } };   // GET /public/menus; live versions; [] until published
 ```
@@ -399,7 +399,7 @@ Details: [forms-design.md](forms-design.md); the CMS side: [intake-contract.md](
 |---|---|---|
 | `POST /public/contact-messages` | JSON: `name`, `email`, `phone?`, `subject`, `message`, `agree: true`, `turnstile` | `201 { reference: "C-2026-000124", received }` |
 | `POST /public/petitions` | multipart: `name`, `phone`, `governorate`, `kind`, `subject`, `text`, `agree`, `files[]` (0–5), `turnstile` | `201 { reference: "P-2026-000124", received }` |
-| `POST /public/newsletter/subscribe` | JSON: `email`, `lang?`, `turnstile` | `202 { status: "pending" }`: always, whatever the address's state; the CMS e-mails a confirmation link |
+| `POST /public/newsletter/subscribe` | JSON: `email`, `lang?`, `turnstile` | `202 { status: "pending" }`: always once the form is valid, whatever the address's state (also when the CMS says duplicate or too many, and when the per-address limit is reached); only a CMS failure is `502`. The CMS e-mails a confirmation link |
 | `POST /public/newsletter/confirm` | JSON: `token` (from the CMS e-mail's link) | `200 { status: "confirmed" }` |
 | `POST /public/newsletter/unsubscribe` | JSON: `token` | `200 { status: "unsubscribed" }` |
 
@@ -424,16 +424,22 @@ Details: [forms-design.md](forms-design.md); the CMS side: [intake-contract.md](
 | `message` (contact) | 20–3000 characters | `required`, `tooShort`, `tooLong` |
 | `governorate`, `kind`, `subject` (contact), `lang` | one of the keys above | `required`, `invalid` |
 | `agree` | `true` (multipart `"true"`, `"1"` or `"on"`) | `required` |
-| `files[]` | **at most 5 files, each ≤ 5 MB, ≤ 15 MB together; PDF, JPEG, PNG or WebP** (checked by content, not name); PDFs with scripts, launch actions or embedded files refused | `tooMany`, `tooBig`, `badType` |
-| `turnstile` | the Turnstile token; widget `action` must be `contact`, `petition` or `newsletter`. **Currently switched off** on the backend (`FORMS_TURNSTILE_ENABLED=false`): not needed, ignored if sent. When switched on it is required. | `required`, `captcha` |
+| `files[]` | **at most 5 files, each ≤ 5 MB, ≤ 15 MB together; PDF, JPEG, PNG or WebP** (checked by content, not name). PDFs refused (`badType`) when they have scripts, actions or links (`/JavaScript /JS /Launch /OpenAction /AA /URI /SubmitForm /GoToR /GoToE /ImportData`), embedded files, XFA or rich media, also when written with `#xx` escapes; and when they can't be checked: object streams (`/ObjStm`), encryption, or a compressed stream other than Flate (pictures excepted) | `tooMany`, `tooBig`, `badType` |
+| `turnstile` | the Turnstile token; widget `action` must be `contact`, `petition` or `newsletter`. **On by default**; only `FORMS_TURNSTILE_ENABLED=false` switches it off (then ignored if sent). | `required`, `captcha` |
 | any other field | refused | `unknown` |
 
 Other answers: `403` (not from the site's origin), `413` (petition request over 16 MB, others 32 KB),
 `429` with `Retry-After` (limits per IP: petitions 3/hour and 6/day, contact 5/hour, newsletter 5/hour,
-confirm/unsubscribe 10/hour; per phone 2 petitions/day; per e-mail 3 messages/day, one sign-up per 10
-minutes), `502 INTAKE_FAILED` (the CMS didn't take it; nothing kept, the visitor can retry),
+confirm/unsubscribe 10/hour; per phone + IP 2 petitions/day; per e-mail + IP 3 messages/day, one sign-up per 10
+minutes; the per-phone/e-mail ones count only forms the CMS accepted), `409 IN_PROGRESS` (the same
+`Idempotency-Key` is still being sent; retry after `Retry-After`), `502 INTAKE_FAILED` (the CMS didn't take it; nothing kept, the visitor can retry),
 `503 NOT_AVAILABLE` (not connected yet) or `503 UNAVAILABLE` (Turnstile unreachable). Name the multipart
 file field `files[]` (repeated); a field named `files` keeps only the last file.
+
+**Resubmits.** Send an `Idempotency-Key` header (16–64 of `A-Za-z0-9-`, e.g. `crypto.randomUUID()`) made
+once per filled-in contact or petition form and kept for its retries. The same key again gives the same
+`201 { reference }` without filing it twice (remembered for 24 hours). Optional; a malformed key is
+`422 errors.idempotencyKey = invalid`.
 
 ## 6. Not here
 
@@ -447,14 +453,16 @@ file field `files[]` (repeated); a field named `files` keeps only the last file.
 2. **Facebook (team decision)**: reels and `watch/?v=` are off by default (their page can't be checked
    from the address): DevOps sets `SITE_FACEBOOK_REELS=true` if the team accepts them. `fb.watch` and
    `/share/v|r/` links stay refused: accepting them would mean trusting any Facebook video, not only the
-   office's. The office's page comes from the Facebook link in the CMS's live social menu (plus `SITE_FACEBOOK_PAGES`); with neither, no Facebook video shows.
+   office's. The office's page(s) come only from `SITE_FACEBOOK_PAGES`; without it, no Facebook video shows.
 3. **CMS columns**: `content_items.photos_json` (C100), `media_videos.platform`/`length` (C101) and
    `media_assets.w`/`h` are in cms-backend's migration `2026_12_03_000001` and on the live database.
    Still not stored: TikTok/Threads (C102) and a decision's `kind`.
 4. **Forms**: waiting for the CMS's intake endpoint ([intake-contract.md](intake-contract.md) is our
    draft; the CMS owner may define it), the shared HMAC key, the Turnstile keys and the IP allowlist.
-5. **Database engine**: built and tested on MySQL 8.0; the CMS owner reported MariaDB 10.11 on the live
-   server. Confirm with `SELECT VERSION();` (README).
+5. **Database engine**: MySQL 8.0+ only; MariaDB is not supported. The CMS owner earlier reported MariaDB
+   10.11 on the live server: DevOps must confirm `SELECT VERSION();` before the first deploy (README,
+   "DevOps checklist"). `site:check-cms-schema` fails naming the server if it isn't MySQL 8.0+; the
+   running API only logs a warning.
 6. **Slugs**: one slug per item (here) vs per-language slugs (CMS C79 redirects).
 7. Pages kept as files here: the exact fields of `about`, `structure`, `gov-links`, `privacy`.
 8. Category pages: links to a category have `href: null` until the site has category pages.

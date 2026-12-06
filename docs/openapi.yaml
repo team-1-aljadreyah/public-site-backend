@@ -35,6 +35,12 @@ components:
         encrypted variable, e.g. PUBLIC_API_BUILD_TOKEN). Never NEXT_PUBLIC_, never in the browser.
         Without it (or with a wrong one) every read endpoint answers 401.
   parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: Made once per filled-in form (e.g. crypto.randomUUID()) and kept for its retries; the same key gives the same reference without filing twice (24 h).
+      schema: { type: string, pattern: '^[A-Za-z0-9-]{16,64}$' }
     page:
       name: page
       in: query
@@ -53,6 +59,10 @@ components:
       content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
     Validation:
       description: Invalid input. `errors` is field → code.
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    InProgress:
+      description: The same Idempotency-Key is still being sent; retry after Retry-After.
+      headers: { Retry-After: { $ref: '#/components/headers/RetryAfter' } }
       content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
     RateLimited:
       description: Too many requests.
@@ -120,7 +130,7 @@ components:
         name: { type: string }
         kind: { type: [string, 'null'] }
         size: { type: [string, 'null'], examples: [240 KB] }
-        url: { type: [string, 'null'], format: uri, description: Public https URL; null while the CMS stores no link for the file. }
+        url: { type: string, format: uri, description: Public https URL. Files without one (private files) are left out of the list. }
     Paged:
       type: object
       required: [page, perPage, total, pages]
@@ -425,6 +435,8 @@ paths:
     post:
       summary: Send a contact message (browser; CORS)
       security: []
+      parameters:
+        - { $ref: '#/components/parameters/IdempotencyKey' }
       requestBody:
         required: true
         content:
@@ -446,6 +458,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
+        '409': { $ref: '#/components/responses/InProgress' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '502': { $ref: '#/components/responses/IntakeFailed' }
         '503': { $ref: '#/components/responses/NotAvailable' }
@@ -453,6 +466,8 @@ paths:
     post:
       summary: Send a citizen petition with up to 5 files (browser; CORS)
       security: []
+      parameters:
+        - { $ref: '#/components/parameters/IdempotencyKey' }
       requestBody:
         required: true
         content:
@@ -475,19 +490,20 @@ paths:
                 'files[]':
                   type: array
                   maxItems: 5
-                  description: PDF, JPEG, PNG or WebP (checked by content); each ≤ 5 MB, together ≤ 15 MB. PDFs with scripts or embedded files are refused.
+                  description: PDF, JPEG, PNG or WebP (checked by content); each ≤ 5 MB, together ≤ 15 MB. PDFs with scripts, actions, links, embedded files, object streams, encryption or unreadable compressed streams are refused.
                   items: { type: string, format: binary }
       responses:
         '201': { $ref: '#/components/responses/Received' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
+        '409': { $ref: '#/components/responses/InProgress' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '502': { $ref: '#/components/responses/IntakeFailed' }
         '503': { $ref: '#/components/responses/NotAvailable' }
   /public/newsletter/subscribe:
     post:
-      summary: Subscribe (double opt-in; the CMS e-mails a confirmation link). Same answer whatever the address's state.
+      summary: Subscribe (double opt-in; the CMS e-mails a confirmation link). 202 whatever the address's state (also duplicate or limited); 502 only when the CMS fails.
       security: []
       requestBody:
         required: true

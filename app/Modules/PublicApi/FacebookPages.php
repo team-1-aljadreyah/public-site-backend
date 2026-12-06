@@ -5,9 +5,10 @@ declare(strict_types=1);
 namespace App\Modules\PublicApi;
 
 /**
- * The office's own Facebook page(s), whose videos may be shown: the Facebook link in the CMS's live
- * "social" menu (so nobody has to set anything), plus SITE_FACEBOOK_PAGES (optional: a second page, or
- * the page's number as Facebook uses it in some video links). Lower case, read once per request.
+ * The office's own Facebook page(s), whose videos may be shown: only SITE_FACEBOOK_PAGES (handles or
+ * page numbers, comma-separated), set by whoever runs the server. The CMS can't widen it: a link an
+ * editor adds to the "social" menu does not add a page here (an allowlist editors could extend would
+ * let any page's videos onto the site). Empty = no Facebook videos. Lower case, read once per request.
  */
 final class FacebookPages
 {
@@ -18,23 +19,16 @@ final class FacebookPages
     /** @var list<string>|null */
     private ?array $pages = null;
 
-    public function __construct(private readonly SiteRepository $site) {}
-
     /** @return list<string> */
     public function all(): array
     {
         if ($this->pages !== null) {
             return $this->pages;
         }
-        $pages = array_map(static fn (string $p): string => trim($p), explode(',', (string) config('site.facebook_pages', '')));
-        foreach ($this->site->social(now()) as $account) {
-            if ($account['platform'] === 'facebook' && ($page = self::fromUrl($account['url'])) !== null) {
-                $pages[] = $page;
-            }
-        }
+        $pages = array_map(static fn (string $p): string => strtolower(trim($p)), explode(',', (string) config('site.facebook_pages', '')));
 
         return $this->pages = array_values(array_unique(array_filter(
-            array_map('strtolower', $pages),
+            $pages,
             static fn (string $p): bool => preg_match('/^[a-z0-9.]{1,100}$/', $p) === 1 && ! in_array($p, self::NOT_PAGES, true)
         )));
     }

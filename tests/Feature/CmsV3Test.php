@@ -204,7 +204,7 @@ it('rebuilds the site when a public picture is replaced under the same id', func
     expect(app(ChangeFingerprint::class)->compute($this->now))->not->toBe($before);
 });
 
-it('serves attachment URLs as the CMS stores them: public https only, never the logged-in download path', function () {
+it('serves attachments with a public https URL only: private ones are left out, never the logged-in download path', function () {
     cmsContent('c_dec', $this->now, ['type' => 'decision', 'files_json' => json_encode([
         ['name' => 'قرار.pdf', 'kind' => 'pdf', 'size' => '240 KB', 'url' => 'https://storage.ama8.uk/public/2026/12/a.pdf'],
         ['name' => 'private.pdf', 'kind' => 'pdf', 'size' => '1 MB', 'url' => '/api/v1/media/m_priv/download'],
@@ -217,7 +217,9 @@ it('serves attachment URLs as the CMS stores them: public https only, never the 
 
     $files = $this->getJson('/api/v1/public/content/decision')->assertOk()->json('files');
 
-    expect(array_column($files, 'url'))->toBe(['https://storage.ama8.uk/public/2026/12/a.pdf', null, null, null, null, null])
+    // Only the public file; the others (private, no link, bad links) are left out, names and sizes included.
+    expect(array_column($files, 'url'))->toBe(['https://storage.ama8.uk/public/2026/12/a.pdf'])
+        ->and(json_encode($files, JSON_UNESCAPED_UNICODE))->not->toContain('private.pdf')->not->toContain('old.pdf')->not->toContain('1 MB')
         ->and($files[0])->toBe(['name' => 'قرار.pdf', 'kind' => 'pdf', 'size' => '240 KB', 'url' => 'https://storage.ama8.uk/public/2026/12/a.pdf'])
         ->and(json_encode($files))->not->toContain('/api/v1/media')->not->toContain('javascript')->not->toContain('evil');
 });

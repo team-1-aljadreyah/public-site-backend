@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Console\Commands;
 
 use App\Modules\Cms\CmsFeatures;
+use App\Modules\Cms\CmsServer;
 use App\Modules\Cms\CmsTables;
 use Illuminate\Console\Command;
 
@@ -16,8 +17,19 @@ class CheckCmsSchemaCommand extends Command
 
     protected $description = 'Check that every CMS table/column this app reads still exists and is readable (run after each CMS release).';
 
-    public function handle(CmsFeatures $features): int
+    public function handle(CmsFeatures $features, CmsServer $server): int
     {
+        // First the engine: MySQL 8.0+ only. Anything else (MariaDB, MySQL 5.7) fails here, by name.
+        $problem = $server->problem();
+        if ($problem !== null) {
+            $this->error($problem);
+
+            return self::FAILURE;
+        }
+        if (($version = $server->version()) !== null) {
+            $this->info("CMS database server: MySQL {$version}.");
+        }
+
         ['core' => $core, 'v2' => $v2, 'v3' => $v3] = CmsTables::missing();
 
         if ($core !== []) {

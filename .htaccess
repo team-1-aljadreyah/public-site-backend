@@ -3,6 +3,10 @@
 # own files (.env, .git, storage, vendor, content, composer.*, docs…) can't be downloaded.
 # With the correct setup (document root = public/) this file is never read.
 Options -Indexes -MultiViews
+# Never answer with a redirect: no "add a trailing slash" 301 for directories either.
+<IfModule mod_dir.c>
+    DirectorySlash Off
+</IfModule>
 ServerSignature Off
 
 <FilesMatch "^\.">

@@ -66,6 +66,14 @@ done
 # The stock Laravel trailing-slash rule would redirect this to //evil.example (open redirect).
 code="$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' --path-as-is 'http://127.0.0.1:18081//evil.example/')"
 [[ "$code" == 3* ]] && { echo "FAIL  open redirect: $code"; fail=1; } || echo "ok    no redirect for //evil.example/ ($code)"
+# No 3xx anywhere: directories without a slash, odd slashes, real folders (mod_dir would add a slash).
+for port in 18081 18082; do
+  for p in /api /api/v1 /api/v1/ /api/v1/public /api/v1/public/ /api/v1/health/ /public /storage /vendor /content \
+           '//evil.example' '//evil.example/' '/\\evil.example/' /api/v1/public/content/x/ '/api/v1//public/settings'; do
+    code="$(curl -s -o /dev/null -w '%{http_code}' --path-as-is "http://127.0.0.1:$port$p")"
+    [[ "$code" == 3* ]] && { echo "FAIL  :$port$p -> $code (a redirect)"; fail=1; } || echo "ok    :$port$p -> $code (no redirect)"
+  done
+done
 # No version headers.
 hdrs="$(curl -sI http://127.0.0.1:18081/api/v1/health)"
 grep -qi '^x-powered-by' <<<"$hdrs" && { echo "FAIL  X-Powered-By sent"; fail=1; } || echo "ok    no X-Powered-By"

@@ -194,8 +194,8 @@ it('keeps the extended programme icon set', function () {
 
 // ---------------------------------------------------------------- the office's Facebook page from the CMS
 
-it('takes the office Facebook page from the CMS social menu, so nothing has to be set', function () {
-    config(['site.facebook_pages' => '']);
+it('takes the office Facebook page only from SITE_FACEBOOK_PAGES: the CMS social menu never widens it', function () {
+    config(['site.facebook_pages' => 'officepage']);
     cms()->table('menu_versions')->insert([
         ['menu_key' => 'social', 'version_type' => 'live', 'snapshot_json' => json_encode([
             ['id' => 's1', 'label' => ['ar' => '@office'], 'platform' => 'facebook', 'target' => ['kind' => 'url', 'url' => 'https://www.facebook.com/OfficePage/']],
@@ -214,9 +214,15 @@ it('takes the office Facebook page from the CMS social menu, so nothing has to b
     $ids = collect($this->getJson('/api/v1/public/videos')->assertOk()->json('videos'))->pluck('id')->all();
 
     expect($ids)->toBe(['m_ok']);
+
+    // The same live social link without the config: no Facebook page at all.
+    config(['site.facebook_pages' => '']);
+    app()->forgetScopedInstances();
+    expect(app(FacebookPages::class)->all())->toBe([])
+        ->and(collect($this->getJson('/api/v1/public/videos')->assertOk()->json('videos'))->pluck('id')->all())->toBe([]);
 });
 
-it('also accepts SITE_FACEBOOK_PAGES, and reads only real page names from a social link', function () {
+it('reads SITE_FACEBOOK_PAGES only, and reads only real page names from a Facebook link', function () {
     config(['site.facebook_pages' => '123456789']);
     cms()->table('menu_versions')->insert(['menu_key' => 'social', 'version_type' => 'live', 'snapshot_json' => json_encode([
         ['id' => 's1', 'label' => ['ar' => 'x'], 'platform' => 'facebook', 'target' => ['kind' => 'url', 'url' => 'https://www.facebook.com/watch']],

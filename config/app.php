@@ -39,8 +39,9 @@ return [
     |
     */
 
-    // Never on in production, whatever .env says: the debug page shows traces, SQL and secrets.
-    'debug' => env('APP_ENV', 'production') === 'production' ? false : (bool) env('APP_DEBUG', false),
+    // Only on a developer's machine (APP_ENV=local) and only if asked for: the debug page shows traces,
+    // SQL and secrets. Staging, testing, a typo or a missing APP_ENV all count as "off".
+    'debug' => env('APP_ENV') === 'local' && (bool) env('APP_DEBUG', false),
 
     /*
     |--------------------------------------------------------------------------

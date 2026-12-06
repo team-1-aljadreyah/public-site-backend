@@ -14,6 +14,11 @@ namespace App\Modules\PublicApi\Support;
  * Links:      https:// or a site path ("/news/x"); never javascript:, data:, mailto:, //host or YouTube.
  * Pictures:   https:// only, never YouTube.
  * No style, no event handlers, no id/class from the CMS, no iframe/script/object/form/svg.
+ *
+ * Inside tags every attribute is written as name="value": always double-quoted, the value escaped
+ * (& < > " ' as entities), and without the characters a browser or the site's own check could read
+ * as a space (U+00A0, U+000B, U+000C, U+FEFF, U+2028, U+2029, U+0085, U+200B; Safe::INVISIBLE). So a
+ * value can never close its quote or its tag, and a strict tag check on the site always agrees.
  */
 final class Html
 {
@@ -85,14 +90,14 @@ final class Html
         // External links never get the opener or the referrer.
         $rel = str_starts_with($href, '/') ? '' : ' rel="noopener noreferrer nofollow"';
 
-        return '<a href="'.self::e($href).'"'.$rel.'>'.$html.'</a>';
+        return '<a href="'.self::attr($href).'"'.$rel.'>'.$html.'</a>';
     }
 
     private static function image(array $attrs): string
     {
         $src = Safe::httpsUrl($attrs['src'] ?? null);
 
-        return $src === null ? '' : '<img src="'.self::e($src).'" alt="'.self::e((string) ($attrs['alt'] ?? '')).'" loading="lazy" decoding="async">';
+        return $src === null ? '' : '<img src="'.self::attr($src).'" alt="'.self::attr((string) ($attrs['alt'] ?? '')).'" loading="lazy" decoding="async">';
     }
 
     /** https:// or a site path only (Safe::href also allows mailto:, which bodies don't get). */
@@ -113,6 +118,12 @@ final class Html
     private static function wrap(string $tag, string $inner, string $attributes = ''): string
     {
         return "<{$tag}{$attributes}>{$inner}</{$tag}>";
+    }
+
+    /** An attribute value: invisible/space-like characters out, then escaped (always used inside "…"). */
+    private static function attr(string $value): string
+    {
+        return self::e(Safe::visible($value));
     }
 
     private static function e(string $value): string

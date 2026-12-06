@@ -37,6 +37,10 @@ return [
     // checked from the URL. Off by default (safer); turn on only if the team accepts that.
     'facebook_reels' => (bool) env('SITE_FACEBOOK_REELS', false),
 
+    // Hosts (comma-separated) a CMS redirect may send visitors to besides the site's own (public_url).
+    // Empty = only the site itself. Any other host's redirect is dropped.
+    'redirect_hosts' => env('SITE_REDIRECT_HOSTS', ''),
+
     // The CMS's public media address (its AWS_URL, e.g. https://media.example.gov.iq). Media library
     // pictures and files are this + their storage key, read from the public_site_media view.
     'media_base_url' => env('SITE_MEDIA_BASE_URL'),
@@ -46,8 +50,11 @@ return [
     'forms' => [
         'intake_url' => env('FORMS_INTAKE_URL'),          // https://<cms-api-host> (…/internal/intake/{kind} is added)
         'intake_key' => env('FORMS_INTAKE_KEY'),          // shared HMAC key, at least 32 characters
-        // Cloudflare Turnstile on contact, petitions and newsletter sign-up. On unless switched off
-        // explicitly (FORMS_TURNSTILE_ENABLED=false); the other limits stay either way.
+        // Own secret for the limiter's keyed hashes of phones/e-mails and for Idempotency-Key
+        // (never APP_KEY, never another secret). At least 32 characters; unset = forms answer 503.
+        'limiter_key' => env('FORMS_LIMITER_KEY'),
+        // Cloudflare Turnstile on contact, petitions and newsletter sign-up. On by default (also when
+        // the variable is missing or misspelt); only FORMS_TURNSTILE_ENABLED=false switches it off.
         'turnstile_enabled' => env('FORMS_TURNSTILE_ENABLED', true) !== false,
         'turnstile_secret' => env('TURNSTILE_SECRET_KEY'),
         // The site's exact https origins (comma-separated): CORS, the Origin check and Turnstile's hostname.
@@ -62,6 +69,9 @@ return [
         // ...but never wait longer than this while edits keep coming.
         'max_wait_seconds' => (int) env('DEPLOY_MAX_WAIT_SECONDS', 600),
         'timeout_seconds' => (int) env('DEPLOY_TIMEOUT', 10),
+        // At most this many hook calls per UTC day (each is a Cloudflare build); php artisan
+        // site:watch-changes --force still works past it.
+        'max_per_day' => (int) env('DEPLOY_MAX_PER_DAY', 48),
         // Where the watcher remembers what was last sent (relative to storage/app/private).
         'state_file' => 'deploy-state.json',
     ],

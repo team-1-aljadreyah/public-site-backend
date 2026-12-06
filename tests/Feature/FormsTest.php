@@ -10,9 +10,12 @@ declare(strict_types=1);
 use App\Modules\Forms\FormGuard;
 use App\Modules\Forms\FormRules;
 use App\Modules\Forms\Intake;
+use App\Modules\Forms\Limiter;
 use App\Modules\Forms\Turnstile;
+use App\Support\Exceptions\ApiException;
 use Illuminate\Http\Client\Request as ClientRequest;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
@@ -27,6 +30,7 @@ beforeEach(function () {
     config([
         'site.forms.intake_url' => 'https://cms.example.test',
         'site.forms.intake_key' => INTAKE_KEY,
+        'site.forms.limiter_key' => 'limiter-test-key-abcdefghijklmnopqrstuvwxyz0123',
         'site.forms.turnstile_secret' => 'turnstile-secret',
         'site.forms.origins' => FORMS_ORIGIN,
         'cache.default' => 'array',
@@ -354,12 +358,14 @@ it('limits petitions per IP: 3 an hour', function () {
     postPetition($this, petitionBody(['phone' => '07901234567']))->assertStatus(429)->assertJson(['code' => 'RATE_LIMITED']);
 });
 
-it('limits sign-ups per e-mail address', function () {
+it('limits sign-ups per e-mail address, without telling the visitor (same 202, nothing forwarded)', function () {
     fakeForms(['status' => 'pending'], 202);
     $this->turnstileAction = 'newsletter';
 
-    postForm($this, 'newsletter/subscribe', ['email' => 'a@example.com', 'turnstile' => 'ok-token'])->assertStatus(202);
-    postForm($this, 'newsletter/subscribe', ['email' => 'A@example.com', 'turnstile' => 'ok-token'])->assertStatus(429);
+    postForm($this, 'newsletter/subscribe', ['email' => 'a@example.com', 'turnstile' => 'ok-token'])->assertStatus(202)->assertExactJson(['status' => 'pending']);
+    postForm($this, 'newsletter/subscribe', ['email' => 'A@example.com', 'turnstile' => 'ok-token'])->assertStatus(202)->assertExactJson(['status' => 'pending']);
+
+    Http::assertSentCount(3); // Turnstile twice, the CMS once
 });
 
 // ---------------------------------------------------------------- newsletter
@@ -434,4 +440,220 @@ it('keeps Turnstile on when the switch is missing (fails safe)', function () {
 
     expect(Turnstile::enabled())->toBeTrue();
     postForm($this, 'contact-messages', contactBody(['turnstile' => '']))->assertStatus(422)->assertJsonPath('errors.turnstile', 'required');
+});
+
+// ---------------------------------------------------------------- security audit fixes (2026-12-06)
+
+function fromIp($test, string $ip)
+{
+    return $test->withServerVariables(['REMOTE_ADDR' => $ip]);
+}
+
+it('keys the per-phone limit on phone + IP: someone else typing a citizen\'s phone can\'t lock the citizen out', function () {
+    fakeForms();
+    $this->turnstileAction = 'petition';
+
+    // An attacker uses up the phone's quota from their own IP…
+    fromIp($this, '203.0.113.9');
+    postPetition($this, petitionBody())->assertStatus(201);
+    postPetition($this, petitionBody())->assertStatus(201);
+    postPetition($this, petitionBody())->assertStatus(429)->assertJson(['code' => 'RATE_LIMITED']);
+
+    // …and the citizen, from their own IP, can still send.
+    fromIp($this, '198.51.100.7');
+    postPetition($this, petitionBody())->assertStatus(201);
+});
+
+it('charges the per-e-mail limit only when the CMS accepted the message', function () {
+    $intakeAnswers = [502, 502, 201, 201, 201];
+    Http::fake(function (ClientRequest $request) use (&$intakeAnswers) {
+        if ($request->url() === Turnstile::VERIFY_URL) {
+            return Http::response(['success' => true, 'hostname' => 'mp.ama8.uk', 'action' => 'contact']);
+        }
+
+        return Http::response(['reference' => 'C-2026-000009'], array_shift($intakeAnswers));
+    });
+
+    $codes = [];
+    foreach (range(1, 5) as $i) {
+        $codes[] = postForm($this, 'contact-messages', contactBody())->status();
+    }
+
+    // Two failed forwards cost nothing: three messages still went through (the limit is 3 a day).
+    expect($codes)->toBe([502, 502, 201, 201, 201]);
+    $key = 'form:contact-email:'.Limiter::digest("sara@example.com\n127.0.0.1");
+    expect(RateLimiter::attempts($key))->toBe(3)
+        ->and(RateLimiter::tooManyAttempts($key, 3))->toBeTrue();
+});
+
+it('keeps Turnstile on by default, even when the setting is missing from .env', function () {
+    $old = getenv('FORMS_TURNSTILE_ENABLED');
+    putenv('FORMS_TURNSTILE_ENABLED');
+    unset($_ENV['FORMS_TURNSTILE_ENABLED'], $_SERVER['FORMS_TURNSTILE_ENABLED']);
+    try {
+        expect((require base_path('config/site.php'))['forms']['turnstile_enabled'])->toBeTrue();
+    } finally {
+        if ($old !== false) {
+            putenv("FORMS_TURNSTILE_ENABLED={$old}");
+        }
+    }
+    config(['site.forms.turnstile_enabled' => true, 'site.forms.turnstile_secret' => null]);
+    postForm($this, 'contact-messages', contactBody())->assertStatus(503);
+});
+
+it('answers newsletter sign-up 202 for every CMS answer below 500, so nobody learns who is subscribed', function (int $status, array $body) {
+    fakeForms($body, $status);
+    $this->turnstileAction = 'newsletter';
+
+    postForm($this, 'newsletter/subscribe', ['email' => 'known@example.com', 'turnstile' => 'ok-token'])
+        ->assertStatus(202)->assertExactJson(['status' => 'pending'])->assertHeaderMissing('Retry-After');
+})->with([
+    'new address' => [202, ['status' => 'pending']],
+    'already subscribed (422 duplicate)' => [422, ['errors' => ['email' => 'duplicate']]],
+    'CMS limit (429)' => [429, []],
+    'other refusal (400)' => [400, []],
+    'not found (404)' => [404, []],
+]);
+
+it('answers newsletter sign-up 502 only when the CMS itself fails', function () {
+    fakeForms(['message' => 'boom'], 500);
+    $this->turnstileAction = 'newsletter';
+
+    postForm($this, 'newsletter/subscribe', ['email' => 'a@example.com', 'turnstile' => 'ok-token'])->assertStatus(502);
+});
+
+it('checks and counts a limit in one locked step: parallel requests never get past it', function () {
+    if (! function_exists('pcntl_fork')) {
+        $this->markTestSkipped('Needs pcntl.');
+    }
+    $dir = storage_path('framework/testing/race-'.bin2hex(random_bytes(4)));
+    File::ensureDirectoryExists($dir);
+    config(['cache.default' => 'file', 'cache.stores.file.path' => $dir.'/cache', 'cache.stores.file.lock_path' => $dir.'/cache']);
+    app('cache')->forgetDriver('file');
+    app()->forgetInstance(Illuminate\Cache\RateLimiter::class);
+    RateLimiter::clearResolvedInstances();
+    $key = 'race:'.bin2hex(random_bytes(4));
+
+    // 12 processes hit the same limit (3) at the same moment, on the file cache.
+    $children = [];
+    foreach (range(1, 12) as $i) {
+        $pid = pcntl_fork();
+        if ($pid === 0) {
+            usleep(20000);
+            try {
+                Limiter::hit($key, 3, 60);
+                $result = 'ok';
+            } catch (ApiException $e) {
+                $result = (string) $e->status;
+            }
+            file_put_contents("{$dir}/child-{$i}", $result);
+            posix_kill(posix_getpid(), SIGKILL); // leave without running the parent's shutdown code
+        }
+        $children[] = $pid;
+    }
+    foreach ($children as $pid) {
+        pcntl_waitpid($pid, $status);
+    }
+
+    $results = array_map(fn (string $f): string => (string) file_get_contents($f), glob("{$dir}/child-*"));
+    File::deleteDirectory($dir);
+
+    expect($results)->toHaveCount(12)
+        ->and(array_count_values($results)['ok'] ?? 0)->toBe(3)
+        ->and(array_count_values($results)['429'] ?? 0)->toBe(9);
+});
+
+it('refuses PDFs whose active content is hidden or can\'t be inspected', function (string $body) {
+    $path = tempnam(sys_get_temp_dir(), 'pdf');
+    file_put_contents($path, "%PDF-1.7\n".$body."\n%%EOF\n");
+    try {
+        expect(FormRules::inertPdf((string) file_get_contents($path)))->toBeFalse();
+    } finally {
+        unlink($path);
+    }
+})->with([
+    'escaped /JavaScript (#61)' => ['1 0 obj << /S /J#61vaScript /JS (app.alert(1)) >> endobj'],
+    'escaped /Launch (#4C)' => ['1 0 obj << /S /#4Caunch /F (cmd.exe) >> endobj'],
+    'open action' => ['1 0 obj << /Type /Catalog /OpenAction 2 0 R >> endobj'],
+    'link (/URI)' => ['1 0 obj << /S /URI /URI (https://evil.example) >> endobj'],
+    'form submit' => ['1 0 obj << /S /SubmitForm /F (https://evil.example) >> endobj'],
+    'remote go-to' => ['1 0 obj << /S /GoToR /F (other.pdf) >> endobj'],
+    'import data' => ['1 0 obj << /S /ImportData /F (x.fdf) >> endobj'],
+    'embedded go-to' => ['1 0 obj << /S /GoToE >> endobj'],
+    'object stream' => ["1 0 obj << /Type /ObjStm /N 1 /First 4 /Length 3 >>\nstream\nabc\nendstream endobj"],
+    'escaped object stream' => ["1 0 obj << /Type /Obj#53tm /N 1 /First 4 /Length 3 >>\nstream\nabc\nendstream endobj"],
+    'encrypted' => ['trailer << /Encrypt 5 0 R >>'],
+    'script inside a compressed stream' => ["1 0 obj << /Length 40 /Filter /FlateDecode >>\nstream\n".gzcompress('<< /S /JavaScript /JS (app.alert(1)) >>')."\nendstream endobj"],
+    'filter we can\'t read (LZW)' => ["1 0 obj << /Length 3 /Filter /LZWDecode >>\nstream\nabc\nendstream endobj"],
+    'filter chain with ASCII85' => ["1 0 obj << /Length 3 /Filter [/ASCII85Decode /FlateDecode] >>\nstream\nabc\nendstream endobj"],
+    'broken compressed stream' => ["1 0 obj << /Length 3 /Filter /FlateDecode >>\nstream\nnot-zlib\nendstream endobj"],
+    'stream with no end' => ["1 0 obj << /Length 3 /Filter /FlateDecode >>\nstream\nabc"],
+]);
+
+it('accepts plain PDFs, compressed page text and pictures', function () {
+    $pdf = "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n"
+        ."4 0 obj << /Length 30 /Filter /FlateDecode >>\nstream\n".gzcompress('BT /F1 12 Tf (Hello) Tj ET')."\nendstream endobj\n"
+        ."5 0 obj << /Type /XObject /Subtype /Image /Filter /DCTDecode /Length 4 >>\nstream\n\xFF\xD8\xFF\xE0\nendstream endobj\n%%EOF\n";
+
+    expect(FormRules::inertPdf($pdf))->toBeTrue();
+});
+
+it('needs its own limiter key: missing, short, weak or reused (APP_KEY, the intake key) means 503', function (?string $key) {
+    fakeForms();
+    $this->turnstileAction = 'contact';
+    config(['site.forms.limiter_key' => $key === 'APP_KEY' ? config('app.key') : ($key === 'INTAKE' ? INTAKE_KEY : $key)]);
+
+    postForm($this, 'contact-messages', contactBody())->assertStatus(503)->assertJson(['code' => 'NOT_AVAILABLE']);
+    Http::assertNothingSent();
+})->with([
+    'missing' => [null],
+    'short' => ['short-key'],
+    'weak' => [str_repeat('ab', 20)],
+    'APP_KEY' => ['APP_KEY'],
+    'the intake key' => ['INTAKE'],
+]);
+
+it('refuses a weak or reused intake key (the forms stay 503)', function (string $key) {
+    $build = 'build-token-for-this-test-0123456789abcdef';
+    config(['site.build_token' => $build, 'site.forms.intake_key' => $key === 'BUILD' ? $build : $key]);
+
+    expect(Intake::configured())->toBeFalse();
+})->with([
+    'one character repeated' => [str_repeat('a', 40)],
+    'the build token' => ['BUILD'],
+]);
+
+it('files a resubmitted petition once: same Idempotency-Key, same reference, one forward', function () {
+    fakeForms(['reference' => 'P-2026-000777']);
+    $this->turnstileAction = 'petition';
+    $key = '6f0e2c1a-9b7d-4e3f-8a21-5c4d3b2a1f00';
+
+    $this->withServerVariables(['HTTP_IDEMPOTENCY_KEY' => $key]);
+    postPetition($this, petitionBody())->assertStatus(201)->assertJsonPath('reference', 'P-2026-000777');
+    postPetition($this, petitionBody())->assertStatus(201)->assertJsonPath('reference', 'P-2026-000777');
+
+    $forwards = collect(Http::recorded())->filter(fn ($pair) => str_contains($pair[0]->url(), '/internal/intake/'));
+    expect($forwards)->toHaveCount(1);
+    // The key goes to the CMS inside the signed payload, so it can refuse duplicates too.
+    $payload = $forwards->first()[0]->data();
+    expect(json_encode($payload))->toContain($key);
+});
+
+it('refuses a malformed Idempotency-Key, and answers 409 while the same key is still being sent', function () {
+    fakeForms();
+    $this->turnstileAction = 'contact';
+
+    postForm($this, 'contact-messages', contactBody(), ['Idempotency-Key' => 'short'])
+        ->assertStatus(422)->assertJsonPath('errors.idempotencyKey', 'invalid');
+
+    $key = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+    $lock = Cache::lock('idem:contact:'.Limiter::digest("contact\n{$key}").':lock', 90);
+    expect($lock->get())->toBeTrue();
+    postForm($this, 'contact-messages', contactBody(), ['Idempotency-Key' => $key])->assertStatus(409)->assertJson(['code' => 'IN_PROGRESS']);
+    $lock->release();
+    postForm($this, 'contact-messages', contactBody(), ['Idempotency-Key' => $key])->assertStatus(201);
+});
+
+it('allows the Idempotency-Key header in CORS', function () {
+    expect(config('cors.allowed_headers'))->toContain('Idempotency-Key');
 });

@@ -16,7 +16,7 @@ return [
     // Read from the environment here: config/site.php isn't loaded yet when this file is.
     'allowed_origins' => FormGuard::parseOrigins((string) env('FORMS_ALLOWED_ORIGINS', 'https://mp.ama8.uk')),
     'allowed_origins_patterns' => [],
-    'allowed_headers' => ['Content-Type'],
+    'allowed_headers' => ['Content-Type', 'Idempotency-Key'],
     'exposed_headers' => ['Retry-After'],
     'max_age' => 600,
     'supports_credentials' => false,

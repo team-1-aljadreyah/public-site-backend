@@ -76,12 +76,17 @@ final class Fields
             ? $m[1] : null;
     }
 
+    /** 'YYYY-MM-DD' (a real date) as is, a timestamp as ISO UTC, anything else null. Never throws. */
     private static function dateOrNull(mixed $value): ?string
     {
-        if (! is_string($value) || ! preg_match('/^\d{4}-\d{2}-\d{2}/', $value)) {
+        if (! is_string($value)) {
             return null;
         }
+        $value = trim($value);
+        if (strlen($value) === 10) {
+            return self::dateOnly($value);
+        }
 
-        return strlen($value) === 10 ? $value : Text::iso(str_replace(['T', 'Z'], [' ', ''], $value));
+        return Text::iso($value);
     }
 }

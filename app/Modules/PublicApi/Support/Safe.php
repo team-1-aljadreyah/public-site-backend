@@ -44,12 +44,29 @@ final class Safe
         return $host !== '' && preg_match(self::BLOCKED_HOSTS, rtrim($host, '.')) === 1;
     }
 
+    /** Characters HTML or a parser may read as space or a line end while a regex doesn't (and BOM / zero-width). */
+    public const INVISIBLE = ["\u{00A0}", "\u{000B}", "\u{000C}", "\u{FEFF}", "\u{2028}", "\u{2029}", "\u{0085}", "\u{200B}"];
+
+    /** A public slug: lowercase letters, digits and single inner hyphens, 1–100 characters. */
+    public const SLUG = '/^(?=[a-z0-9-]{1,100}$)[a-z0-9]+(?:-[a-z0-9]+)*$/';
+
+    public static function slug(mixed $value): ?string
+    {
+        return is_string($value) && preg_match(self::SLUG, $value) === 1 ? $value : null;
+    }
+
+    /** $value without the INVISIBLE characters (for attribute values and URLs). */
+    public static function visible(string $value): string
+    {
+        return str_replace(self::INVISIBLE, '', $value);
+    }
+
     public static function href(mixed $value): ?string
     {
         if (! is_string($value)) {
             return null;
         }
-        $value = trim($value);
+        $value = trim(self::visible($value));
         if (preg_match(self::SITE_PATH, $value)) {
             return $value;
         }
@@ -65,7 +82,7 @@ final class Safe
         if (! is_string($value)) {
             return null;
         }
-        $value = trim($value);
+        $value = trim(self::visible($value));
 
         if (preg_match(self::SITE_PATH, $value)) {
             return $value;
@@ -80,7 +97,7 @@ final class Safe
         if (! is_string($value)) {
             return null;
         }
-        $value = trim($value);
+        $value = trim(self::visible($value));
 
         return preg_match(self::HTTPS, $value) && ! self::blockedHost($value) ? $value : null;
     }

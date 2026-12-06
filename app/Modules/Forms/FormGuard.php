@@ -7,12 +7,11 @@ namespace App\Modules\Forms;
 use App\Http\Middleware\GuardRequests;
 use App\Support\Exceptions\ApiException;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\RateLimiter;
 
 /**
  * The gates in front of every form, before anything is checked or forwarded:
  * the site's origin, the request size, and limits per IP (IPv6 per /64), per phone and per e-mail.
- * Phones and e-mails are only ever used as keyed hashes in the limiter, never stored as such.
+ * Phones and e-mails are only ever used as keyed hashes (FORMS_LIMITER_KEY) in the limiter, never stored as such.
  */
 final class FormGuard
 {
@@ -80,22 +79,31 @@ final class FormGuard
             throw new ApiException(413, 'The request is too large.', 'TOO_LARGE');
         }
         foreach (self::IP_LIMITS[$form] as $i => [$max, $seconds]) {
-            $this->limit("form:{$form}:{$i}:".GuardRequests::clientKey((string) $request->ip()), $max, $seconds);
+            Limiter::hit("form:{$form}:{$i}:".GuardRequests::clientKey((string) $request->ip()), $max, $seconds);
         }
     }
 
-    /** Per phone / per e-mail, after the form is valid. */
-    public function limitValue(string $name, string $value, int $max, int $seconds): void
+    /**
+     * Per phone / per e-mail, after the form is valid: runs $send and charges the limit only if it
+     * succeeds. The key is the value AND the sender's IP (or /64), so someone else typing a
+     * citizen's phone or e-mail spends their own quota, never the citizen's. The attempt is
+     * reserved first (so parallel requests can't overshoot) and given back if $send fails.
+     *
+     * @template T
+     *
+     * @param  callable(): T  $send
+     * @return T
+     */
+    public function withValueLimit(Request $request, string $name, string $value, int $max, int $seconds, callable $send): mixed
     {
-        $this->limit("form:{$name}:".hash_hmac('sha256', $value, (string) config('app.key')), $max, $seconds);
-    }
+        $key = "form:{$name}:".Limiter::digest($value."\n".GuardRequests::clientKey((string) $request->ip()));
+        Limiter::hit($key, $max, $seconds);
+        try {
+            return $send();
+        } catch (\Throwable $e) {
+            Limiter::refund($key, $seconds);
 
-    private function limit(string $key, int $max, int $seconds): void
-    {
-        if (RateLimiter::tooManyAttempts($key, $max)) {
-            throw new ApiException(429, 'Too many requests. Please wait and try again.', 'RATE_LIMITED',
-                headers: ['Retry-After' => (string) max(1, RateLimiter::availableIn($key))]);
+            throw $e;
         }
-        RateLimiter::hit($key, $seconds);
     }
 }

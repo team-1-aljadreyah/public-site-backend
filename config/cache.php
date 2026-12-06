@@ -15,7 +15,7 @@ return [
     |
     */
 
-    'default' => env('CACHE_STORE', 'database'),
+    'default' => env('CACHE_STORE', 'file'), // never 'database': the only connection is the read-only CMS
 
     /*
     |--------------------------------------------------------------------------

@@ -283,7 +283,8 @@ final class ContentRepository
      */
     private function assignSlugs(array &$index): void
     {
-        $ascii = static fn (?string $s): ?string => ($s !== null && strlen($s) <= 120 && preg_match('/^[a-z0-9]+(?:-[a-z0-9]+)*$/', $s)) ? $s : null;
+        // At most 93 characters, so even with the 7-character suffix below a slug stays within 100.
+        $ascii = static fn (?string $s): ?string => ($s !== null && strlen($s) <= 93) ? Safe::slug($s) : null;
 
         foreach ($index as $id => &$r) {
             $r['slug'] = $ascii($r['ar']) ?? $ascii($r['en']) ?? self::idSlug((string) $id);
@@ -303,10 +304,10 @@ final class ContentRepository
         }
     }
 
-    /** The id as a slug: lowercase, anything outside [a-z0-9] becomes "-". */
+    /** The id as a slug: lowercase, anything outside [a-z0-9] becomes "-", at most 93 characters. */
     private static function idSlug(string $id): string
     {
-        return trim((string) preg_replace('/[^a-z0-9]+/', '-', strtolower($id)), '-') ?: 'item';
+        return trim(substr(trim((string) preg_replace('/[^a-z0-9]+/', '-', strtolower($id)), '-'), 0, 93), '-') ?: 'item';
     }
 
     /** Tie-break for items published at the same second: the id (stable). */
@@ -318,10 +319,11 @@ final class ContentRepository
     /**
      * Attached files: the CMS stores { name, kind, size, url? }. `url` is an https:// address for a
      * public file (https://<storage>/public/…) or the CMS's logged-in path /api/v1/media/{id}/download
-     * for a private one: only https:// URLs pass (Safe::httpsUrl), so a private file's link is null.
+     * for a private one: only https:// URLs pass (Safe::httpsUrl). A file without a public URL is
+     * left out completely: not even its name or size is shown.
      * A `mediaId` (if the CMS ever adds one) is resolved through the public-media view as a fallback.
      *
-     * @return list<array{name: string, kind: ?string, size: ?string, url: ?string}>
+     * @return list<array{name: string, kind: ?string, size: ?string, url: string}>
      */
     private function files(mixed $raw): array
     {
@@ -331,6 +333,9 @@ final class ContentRepository
             if (is_array($file) && is_string($file['name'] ?? null) && trim($file['name']) !== '') {
                 $public = $media->file($file['mediaId'] ?? null);
                 $url = Safe::httpsUrl($file['url'] ?? null) ?? ($public['url'] ?? null);
+                if ($url === null) {
+                    continue; // private (or unreadable): nothing about it leaves this API
+                }
                 $out[] = [
                     'name' => mb_substr(trim($file['name']), 0, 255),
                     'kind' => Safe::name($file['kind'] ?? null),

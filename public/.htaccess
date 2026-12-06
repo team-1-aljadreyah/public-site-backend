@@ -1,6 +1,10 @@
 # Document root of the API. Only index.php, robots.txt and favicon.ico live here.
 Options -Indexes -MultiViews
 ServerSignature Off
+# Never answer with a redirect: no "add a trailing slash" 301 for directories either.
+<IfModule mod_dir.c>
+    DirectorySlash Off
+</IfModule>
 
 <IfModule mod_headers.c>
     # Don't advertise PHP or server versions.

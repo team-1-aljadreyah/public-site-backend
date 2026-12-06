@@ -5,10 +5,10 @@ declare(strict_types=1);
 namespace App\Http\Middleware;
 
 use App\Modules\Forms\FormGuard;
+use App\Modules\Forms\Limiter;
 use App\Support\Exceptions\ApiException;
 use Closure;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\RateLimiter;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
@@ -30,12 +30,7 @@ class GuardRequests
             $key = 'untrusted:'.self::clientKey((string) $request->ip());
             $max = max(1, (int) config('site.untrusted_per_minute', 30));
 
-            if (RateLimiter::tooManyAttempts($key, $max)) {
-                $retry = max(1, RateLimiter::availableIn($key));
-
-                throw new ApiException(429, 'Too many requests. Please wait and try again.', 'RATE_LIMITED', headers: ['Retry-After' => (string) $retry]);
-            }
-            RateLimiter::hit($key, 60);
+            Limiter::hit($key, $max, 60); // check and count in one locked step
         }
 
         // POST only on the form paths; everything else is read-only.

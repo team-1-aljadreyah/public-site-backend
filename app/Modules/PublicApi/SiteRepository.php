@@ -142,18 +142,24 @@ final class SiteRepository
         ];
     }
 
-    /** @return list<array> */
+    /** @return list<array> active categories only (a sub-category also needs an active parent) */
     public function categories(): array
     {
         $db = V::db();
+        $rows = $db->table('categories')->where('active', true)->orderByRaw('parent_id is not null')->orderBy('sort_order')->orderBy('id')
+            ->get(['id', 'parent_id', 'sort_order', 'active']);
+        $active = $rows->pluck('id')->flip();
+        $rows = $rows->filter(static fn ($r): bool => $r->parent_id === null || $active->has($r->parent_id));
+        if ($rows->isEmpty()) {
+            return [];
+        }
         $texts = [];
-        foreach ($db->table('category_translations')->get(['category_id', 'lang', 'name', 'slug']) as $row) {
+        foreach ($db->table('category_translations')->whereIn('category_id', $rows->pluck('id')->all())->get(['category_id', 'lang', 'name', 'slug']) as $row) {
             $texts[$row->category_id]['name'][$row->lang] = $row->name;
             $texts[$row->category_id]['slug'][$row->lang] = $row->slug;
         }
 
-        return $db->table('categories')->orderByRaw('parent_id is not null')->orderBy('sort_order')->orderBy('id')
-            ->get(['id', 'parent_id', 'sort_order', 'active'])
+        return $rows
             ->map(static fn ($r) => [
                 'id' => $r->id,
                 'parentId' => $r->parent_id,
@@ -161,14 +167,19 @@ final class SiteRepository
                 'active' => (bool) $r->active,
                 'name' => Text::l($texts[$r->id]['name'] ?? []),
                 'slug' => Text::l($texts[$r->id]['slug'] ?? []),
-            ])->all();
+            ])->values()->all();
     }
 
-    /** @return list<array> */
-    public function tags(): array
+    /** @return list<array> only tags on at least one item that is public right now */
+    public function tags(CarbonInterface $now): array
     {
+        $db = V::db();
+        $used = $db->table('content_tags')->whereIn('content_id', V::contentItems($now)->select('id'))->distinct()->pluck('tag_id')->all();
+        if ($used === []) {
+            return [];
+        }
         $byTag = [];
-        foreach (V::db()->table('tag_translations')->orderBy('tag_id')->get(['tag_id', 'lang', 'name', 'slug']) as $row) {
+        foreach ($db->table('tag_translations')->whereIn('tag_id', $used)->orderBy('tag_id')->get(['tag_id', 'lang', 'name', 'slug']) as $row) {
             $byTag[$row->tag_id]['name'][$row->lang] = $row->name;
             $byTag[$row->tag_id]['slug'][$row->lang] = $row->slug;
         }
@@ -239,7 +250,9 @@ final class SiteRepository
             }
         }
 
-        return $versions->sortBy(fn ($v) => [$v->status === 'active' ? 0 : 1, (string) $v->formed_date])
+        // A committee's page is /committees/{slug}: one without a valid slug can't have a page, so it is left out.
+        return $versions->filter(static fn ($v): bool => Safe::slug($v->slug) !== null)
+            ->sortBy(fn ($v) => [$v->status === 'active' ? 0 : 1, (string) $v->formed_date])
             ->map(static fn ($v) => [
                 'id' => $v->committee_id,
                 'slug' => $v->slug,

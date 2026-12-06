@@ -61,20 +61,33 @@ final class Text
         return $l['ar'] === '' ? null : $l;
     }
 
-    /** CMS timestamp (UTC 'Y-m-d H:i:s') → ISO 8601 UTC 'YYYY-MM-DDTHH:MM:SSZ'. */
+    /**
+     * CMS timestamp (UTC 'Y-m-d H:i:s', also 'Y-m-d' or with 'T'/'Z') → ISO 8601 UTC 'YYYY-MM-DDTHH:MM:SSZ'.
+     * Anything else (a typo, "2026-02-30", free text) is null: a bad CMS value never fails a request or a build.
+     */
     public static function iso(?string $value): ?string
     {
-        if ($value === null || $value === '') {
+        if ($value === null || ! preg_match('/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,6})?)?)?Z?$/', trim($value), $m)
+            || ! checkdate((int) $m[2], (int) $m[3], (int) $m[1])
+            || (int) ($m[4] ?? 0) > 23 || (int) ($m[5] ?? 0) > 59 || (int) ($m[6] ?? 0) > 59) {
+            return null;
+        }
+        try {
+            return Carbon::parse(trim($value), 'UTC')->utc()->format('Y-m-d\TH:i:s\Z');
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    /** CMS date-only value → 'YYYY-MM-DD', or null when it isn't a real date. */
+    public static function date(mixed $value): ?string
+    {
+        if (! is_string($value) || ! preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', substr($value, 0, 10), $m) || ! checkdate((int) $m[2], (int) $m[3], (int) $m[1])) {
             return null;
         }
 
-        return Carbon::parse($value, 'UTC')->utc()->format('Y-m-d\TH:i:s\Z');
-    }
-
-    /** CMS date-only value → 'YYYY-MM-DD'. */
-    public static function date(?string $value): ?string
-    {
-        return ($value === null || $value === '') ? null : substr($value, 0, 10);
+        // A longer value (a date column read with its time) must be a valid timestamp as a whole.
+        return strlen($value) === 10 || self::iso($value) !== null ? substr($value, 0, 10) : null;
     }
 
     /** Decode a JSON column; anything invalid becomes $default. */

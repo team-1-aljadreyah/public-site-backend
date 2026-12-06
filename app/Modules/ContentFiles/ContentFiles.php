@@ -24,7 +24,7 @@ final class ContentFiles
     /** Localized text: Arabic required, other languages optional (null = not translated). */
     private const L = ['ar' => 'required|string', 'en' => 'nullable|string', 'ku' => 'nullable|string', 'syr' => 'nullable|string'];
 
-    private const SLUG = 'regex:/^[a-z0-9]+(?:-[a-z0-9]+)*$/';
+    private const SLUG = 'regex:'.Safe::SLUG;
 
     public function path(string $relative = ''): string
     {

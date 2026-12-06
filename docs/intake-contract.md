@@ -54,7 +54,8 @@ Reference implementation of our side: `app/Modules/Forms/Intake.php` (`Intake::s
   "kind": "contact | petition | newsletter",
   "submittedAt": "2026-12-03T09:00:00Z",
   "fields": { … },
-  "files": [ … ]            // petition only, when there are files
+  "files": [ … ],           // petition only, when there are files
+  "idempotencyKey": "…"     // optional: the site's Idempotency-Key for this form (same on a resubmit)
 }
 ```
 
@@ -108,3 +109,8 @@ with files.
 - [ ] Phones encrypted at rest; files in private storage; retention jobs as in forms-design.md §7.
 - [ ] Newsletter: double opt-in, token stored only as a hash, valid 48 hours; unsubscribe link in every mail.
 - [ ] Send us: the intake base URL, the shared key (by a private channel), and confirm the allowlisted IP.
+- [ ] (2026-12-06) Optional but recommended: refuse a second petition/contact with the same
+      `idempotencyKey` for 24 hours and answer it with the first reference (we already do this on our side
+      when our own answer got through; this covers a forward that timed out after the CMS saved it).
+- [ ] Newsletter sign-up: we show the visitor `202 pending` for every answer below 500, so a `422
+      duplicate` or `429` from you is never shown; keep sending them, they are only for our logs.

@@ -257,14 +257,86 @@ final class FormRules
         if ($magic === null || $finfo !== $magic) {
             return null;
         }
-        if ($magic === 'application/pdf') {
-            $pdf = (string) file_get_contents($path, false, null, 0, self::MAX_FILE_BYTES);
-            if (preg_match('#/(JavaScript|JS|Launch|EmbeddedFile|RichMedia|XFA|AA)\b#', $pdf)) {
-                return null;
-            }
+        if ($magic === 'application/pdf' && ! self::inertPdf((string) file_get_contents($path, false, null, 0, self::MAX_FILE_BYTES + 1))) {
+            return null;
         }
 
         return $magic;
+    }
+
+    /** PDF names that run something, open something or send something: any of them refuses the file. */
+    public const PDF_ACTIVE = ['JavaScript', 'JS', 'Launch', 'EmbeddedFile', 'EmbeddedFiles', 'RichMedia', 'XFA', 'AA',
+        'OpenAction', 'URI', 'SubmitForm', 'GoToR', 'GoToE', 'ImportData'];
+
+    /** Stream filters for pictures: their data can't hold PDF objects, so they need no look inside. */
+    private const PDF_IMAGE_FILTERS = ['DCTDecode', 'JPXDecode', 'CCITTFaxDecode', 'JBIG2Decode'];
+
+    /** Bytes a FlateDecode stream may inflate to (all streams together), to stay bounded. */
+    private const PDF_MAX_INFLATED = 32 * 1024 * 1024;
+
+    /**
+     * True only for a PDF we can read through and that has no active content:
+     * - names are read with their #xx escapes decoded (/J#61vaScript is /JavaScript);
+     * - object streams (/ObjStm) and encrypted files (/Encrypt) are refused: objects inside them
+     *   can't be checked without a full PDF parser;
+     * - FlateDecode streams are inflated (bounded) and checked too; picture streams are skipped;
+     *   any other filter (LZW, ASCII85, ASCIIHex, RunLength, Crypt, …) is refused.
+     */
+    public static function inertPdf(string $pdf): bool
+    {
+        if (strlen($pdf) > self::MAX_FILE_BYTES || self::pdfActive($pdf)) {
+            return false;
+        }
+        $names = self::pdfNames($pdf);
+        if (preg_match('#/(ObjStm|Encrypt)(?![A-Za-z0-9])#', $names)) {
+            return false;
+        }
+
+        $budget = self::PDF_MAX_INFLATED;
+        $offset = 0;
+        while (preg_match('/\bstream\r?\n/', $pdf, $m, PREG_OFFSET_CAPTURE, $offset)) {
+            $start = $m[0][1] + strlen($m[0][0]);
+            $end = strpos($pdf, 'endstream', $start);
+            if ($end === false) {
+                return false; // cut off: can't be checked
+            }
+            // The stream's dictionary is what comes before "stream", back to its "obj".
+            $head = substr($pdf, max(0, $m[0][1] - 2048), min(2048, $m[0][1]));
+            $objAt = strrpos($head, ' obj');
+            $dict = self::pdfNames($objAt === false ? $head : substr($head, $objAt));
+            $filters = preg_match('#/Filter\s*(\[[^\]]*\]|/[A-Za-z0-9]+)#', $dict, $f)
+                ? (preg_match_all('#/([A-Za-z0-9]+)#', $f[1], $fm) ? $fm[1] : []) : [];
+            $data = substr($pdf, $start, $end - $start);
+            $offset = $end + 9;
+
+            if ($filters === [] || array_diff($filters, self::PDF_IMAGE_FILTERS) === []) {
+                continue; // plain (already checked with the file) or a picture
+            }
+            if ($filters !== ['FlateDecode'] && $filters !== ['Fl']) {
+                return false; // a filter we don't read
+            }
+            $inflated = @gzuncompress(rtrim($data, "\r\n"), $budget) ?: @gzinflate(rtrim($data, "\r\n"), $budget);
+            if ($inflated === false) {
+                return false;
+            }
+            $budget -= strlen($inflated);
+            if ($budget <= 0 || self::pdfActive($inflated)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static function pdfActive(string $bytes): bool
+    {
+        return preg_match('#/('.implode('|', self::PDF_ACTIVE).')(?![A-Za-z0-9])#', self::pdfNames($bytes)) === 1;
+    }
+
+    /** #xx escapes in names decoded (PDF 1.2+), so an escaped name reads like its plain spelling. */
+    private static function pdfNames(string $bytes): string
+    {
+        return (string) preg_replace_callback('/#([0-9A-Fa-f]{2})/', static fn (array $m): string => chr((int) hexdec($m[1])), $bytes);
     }
 
     /** @return array<string, string> */

@@ -45,7 +45,7 @@ class PublicApiController extends Controller
             // The official accounts (C102), from the CMS's "social" menu; citizen channels are on /public/citizen-page.
             'social' => $this->site->social(now()),
             'categories' => $this->site->categories(),
-            'tags' => $this->site->tags(),
+            'tags' => $this->site->tags(now()),
         ]);
     }
 

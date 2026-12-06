@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Modules\Cms;
 
 use App\Modules\PublicApi\MediaLibrary;
+use App\Support\Exceptions\ApiException;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Throwable;
 
@@ -15,6 +17,11 @@ use Throwable;
  *
  * A feature also stays off when its grant is missing, so an incomplete grant degrades to v1
  * behaviour instead of failing; `site:check-cms-schema` reports which v2 features are off.
+ *
+ * But when the check itself fails (the database is unreachable, information_schema errors), we
+ * don't know which schema this is, so nothing is guessed: the request fails with 503 and the build
+ * keeps the last good site. Guessing "off" could put noindex items in the sitemap or show a
+ * translation's draft instead of its approved snapshot: never publish more than before.
  */
 final class CmsFeatures
 {
@@ -112,19 +119,24 @@ final class CmsFeatures
     /** @return list<string> */
     private static function views(): array
     {
-        try {
-            return array_column(Schema::connection('cms')->getViews(), 'name');
-        } catch (Throwable) {
-            return [];
-        }
+        return array_column(Schema::connection('cms')->getViews(), 'name');
     }
 
+    /** Runs a schema check; a failing check is 503 (fail closed), never "feature off". */
     private function safely(callable $check): bool
     {
         try {
             return (bool) $check();
-        } catch (Throwable) {
-            return false;
+        } catch (Throwable $e) {
+            throw self::unknown($e);
         }
+    }
+
+    public static function unknown(?Throwable $previous = null): ApiException
+    {
+        // The reason stays in the log (class only: no SQL, no connection details); the client sees 503.
+        Log::warning('CMS schema check failed.', ['error' => $previous !== null ? class_basename($previous) : null]);
+
+        return new ApiException(503, 'The content is not available right now. Please try again later.', 'CMS_UNAVAILABLE', headers: ['Retry-After' => '60']);
     }
 }
