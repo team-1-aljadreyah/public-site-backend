@@ -767,3 +767,23 @@ it('applies the same weak and reuse rules to the build token', function (Closure
         return '9f8e7d6c-5b4a-3210-fedc-ba9876543210';
     }, false],
 ]);
+
+it('answers the browser preflight on every form route: Idempotency-Key allowed, exact origin, no credentials', function (string $path) {
+    $preflight = fn (string $origin) => $this->call('OPTIONS', "/api/v1/public/{$path}", [], [], [], [
+        'HTTP_ORIGIN' => $origin, 'HTTP_ACCESS_CONTROL_REQUEST_METHOD' => 'POST',
+        'HTTP_ACCESS_CONTROL_REQUEST_HEADERS' => 'content-type, idempotency-key',
+    ]);
+
+    $ok = $preflight(FORMS_ORIGIN)->assertNoContent();
+    $allowed = array_map('trim', explode(',', strtolower((string) $ok->headers->get('Access-Control-Allow-Headers'))));
+    expect($allowed)->toContain('content-type')->toContain('idempotency-key')
+        ->and($ok->headers->get('Access-Control-Allow-Origin'))->toBe(FORMS_ORIGIN)
+        ->and($ok->headers->get('Access-Control-Allow-Methods'))->toBe('POST')
+        ->and($ok->headers->has('Access-Control-Allow-Credentials'))->toBeFalse();
+
+    // Another origin, or one that only looks like it, is never echoed back: the answer names only the
+    // site's exact origin (or none), so the browser refuses it. (The server also refuses its POST: 403.)
+    foreach (['https://evil.example', 'https://mp.ama8.uk.evil.example', 'http://mp.ama8.uk'] as $other) {
+        expect($preflight($other)->headers->get('Access-Control-Allow-Origin'))->toBeIn([null, FORMS_ORIGIN]);
+    }
+})->with(['contact-messages', 'petitions', 'newsletter/subscribe', 'newsletter/confirm', 'newsletter/unsubscribe']);
