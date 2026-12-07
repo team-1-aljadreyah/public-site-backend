@@ -64,6 +64,9 @@ final class FormsController extends Controller
      * valid and the CMS answered below 500 (also its 422 duplicate and 429), so nobody can learn
      * whether an address is subscribed. Only a CMS failure (5xx, unreachable) is 502.
      */
+    /** Confirmation e-mails to one address, from any client: [max, seconds]. */
+    public const ADDRESS_LIMITS = [[1, 600], [3, 86400]];
+
     public function subscribe(Request $request): JsonResponse
     {
         $this->available(true);
@@ -71,8 +74,12 @@ final class FormsController extends Controller
         [$fields, $errors] = FormRules::subscribe($request);
         $this->human($request, 'newsletter', $errors);
         try {
+            // Per address and client, and per address alone (from any number of IPs): one confirmation
+            // e-mail per 10 minutes and 3 a day, also while Turnstile is off. The address's owner already
+            // has a valid link from the last one, so refusing more loses nothing.
             $this->guard->withValueLimit($request, 'newsletter-email', $fields['email'], 1, 600,
-                fn (): array => $this->intake->send('newsletter', ['action' => 'subscribe', ...$fields], quiet: true));
+                fn (): array => $this->guard->withGlobalValueLimit('newsletter-address', $fields['email'], self::ADDRESS_LIMITS,
+                    fn (): array => $this->intake->send('newsletter', ['action' => 'subscribe', ...$fields], quiet: true)));
         } catch (ApiException $e) {
             // Our own per-address limit says the same as success: the address was already asked recently.
             if ($e->status !== 429) {

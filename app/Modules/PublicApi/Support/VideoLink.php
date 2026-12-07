@@ -28,7 +28,11 @@ final class VideoLink
         if (! is_string($embedUrl) || ! preg_match('#^https://rumble\.com/embed/(v[a-z0-9]{1,20})/?\z#i', $embedUrl, $m)) {
             return null;
         }
-        $page = is_string($pageUrl) && preg_match('#^https://(www\.)?rumble\.com/v[a-z0-9]{1,20}-[a-z0-9-]{0,200}\.html\z#i', $pageUrl) ? $pageUrl : null;
+        // The stored page link is never passed through: it is rebuilt from its checked path on
+        // https://rumble.com. Userinfo ("x@"), a backslash, a query or a fragment don't match.
+        $page = is_string($pageUrl) && preg_match('#^https://(?:www\.)?rumble\.com/(v[a-z0-9]{1,20}-[a-z0-9-]{0,200}\.html)\z#i', $pageUrl, $p)
+            ? "https://rumble.com/{$p[1]}"
+            : null;
 
         return [
             'platform' => 'rumble',

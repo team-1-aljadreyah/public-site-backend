@@ -182,7 +182,7 @@ final class CmsExtrasRepository
             $path = (string) strtok($to, '?');
             $query = str_contains($to, '?') ? substr($to, strlen($path) + 1) : '';
 
-            return self::plainPath($path) && preg_match('#^[A-Za-z0-9._~%=&+-]*$#', $query) ? $to : null;
+            return self::plainPath($path) && preg_match('#^[A-Za-z0-9._~%=&+-]*\z#', $query) ? $to : null;
         }
         $url = Safe::httpsUrl($to);
         if ($url === null || preg_match('#[*\\\\]|/:[A-Za-z]|@#', substr($url, 8))) {

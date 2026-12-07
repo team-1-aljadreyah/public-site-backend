@@ -164,6 +164,27 @@ Leads left open (they depend on facts outside this repo; see the run-4 NEEDS-VAL
 - **Newsletter subscribe timing:** may show whether an address is already confirmed. It depends on
   CMS SMTP latency; the fix belongs in the CMS (answer before sending mail).
 
+## cms-backend audit run 3: leads decided by our read path (2026-12-07)
+
+Tests: `tests/Feature/CmsLeadsTest.php` and two newsletter tests in `tests/Feature/FormsTest.php`.
+
+- **N7, homepage and menus pointing at unpublished content:** already safe. Homepage picks, slides,
+  content links and menu items (nested too) resolve only through the public index (status
+  `published`, inside publish/expire). Now tested with draft, review, withdrawn, scheduled and expired items.
+- **N4, raw Rumble URL:** the stored page link is no longer passed through. `VideoLink::rumble`
+  rebuilds `https://rumble.com/<path>` from the checked path. Userinfo, backslashes, a query or a
+  fragment fall back to the embed address.
+- **N5, raw VTT:** cue text is plain text only (`Vtt::plain`): tags removed, entities decoded, then
+  tags removed again, control characters dropped. STYLE, NOTE and REGION blocks and the header text
+  were already skipped.
+- **N1, repeated confirmation e-mails:** the per-address limit was keyed on address + client IP, so
+  many IPs could each ask once. A per-address limit with no IP in the key now applies too: one e-mail
+  per 10 minutes and 3 a day (`FormsController::ADDRESS_LIMITS`), also with Turnstile off. It's given
+  back if the CMS can't be reached. The visitor always gets the same 202.
+- **Redirects:** checked again and tested with smuggled line breaks, other hosts, `//`, `/\`,
+  userinfo, http, `javascript:`, wildcards, placeholders, real pages, encoded dot segments and status
+  200. The on-site query check now ends with `\z`.
+
 ## Left for others
 
 **DevOps** (README "DevOps checklist"): confirm MySQL 8.0 in production; create the user from

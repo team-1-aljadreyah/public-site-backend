@@ -65,13 +65,26 @@ final class Vtt
         [$left, $right] = explode('-->', $block[$timing], 2);
         $from = self::time($left);
         $to = self::time(preg_split('/\s+/', trim($right))[0] ?? '');
-        $text = trim(strip_tags(implode("\n", array_slice($block, $timing + 1))));
+        $text = self::plain(implode("\n", array_slice($block, $timing + 1)));
 
         if ($from === null || $to === null || $to <= $from || $text === '') {
             return null;
         }
 
         return ['from' => $from, 'to' => $to, 'text' => $text];
+    }
+
+    /**
+     * Cue text as plain text only: tags removed, entities decoded (then tags removed again, so an
+     * encoded "&lt;b&gt;" can't come back as a tag), control characters and invalid UTF-8 dropped.
+     */
+    public static function plain(string $text): string
+    {
+        $text = html_entity_decode(strip_tags($text), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $text = strip_tags($text);
+        $text = (string) preg_replace('/[\x00-\x09\x0B-\x1F\x7F\x{200E}\x{200F}]/u', '', mb_scrub($text, 'UTF-8'));
+
+        return trim($text);
     }
 
     private static function time(string $value): ?float

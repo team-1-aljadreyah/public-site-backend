@@ -787,3 +787,55 @@ it('answers the browser preflight on every form route: Idempotency-Key allowed, 
         expect($preflight($other)->headers->get('Access-Control-Allow-Origin'))->toBeIn([null, FORMS_ORIGIN]);
     }
 })->with(['contact-messages', 'petitions', 'newsletter/subscribe', 'newsletter/confirm', 'newsletter/unsubscribe']);
+
+it('sends one address at most one confirmation e-mail per 10 minutes and 3 a day, from any number of IPs, with Turnstile off', function () {
+    config(['site.forms.turnstile_enabled' => false]);
+    fakeForms(['status' => 'pending'], 202);
+    $intakeCalls = fn (): int => count(Http::recorded(fn (ClientRequest $r) => str_ends_with($r->url(), '/internal/intake/newsletter')));
+    $round = function (int $ipBase) {
+        foreach (range(1, 10) as $i) { // ten different clients, the same victim address
+            $this->withServerVariables(['REMOTE_ADDR' => '198.51.100.'.($ipBase + $i)]);
+            postForm($this, 'newsletter/subscribe', ['email' => 'Victim@Example.com'])
+                ->assertStatus(202)->assertExactJson(['status' => 'pending']); // never tells the visitor
+        }
+    };
+
+    $round(0);
+    expect($intakeCalls())->toBe(1);
+
+    $this->travel(11)->minutes();
+    $round(10);
+    $this->travel(11)->minutes();
+    $round(20);
+    expect($intakeCalls())->toBe(3);
+
+    $this->travel(11)->minutes();
+    $round(30);
+    expect($intakeCalls())->toBe(3); // the day's 3 are used
+
+    $this->travel(1)->days();
+    $round(40);
+    expect($intakeCalls())->toBe(4)
+        ->and(Http::recorded(fn (ClientRequest $r) => $r->url() === Turnstile::VERIFY_URL))->toBeEmpty();
+
+    // Per client: one IP can't go through many addresses either (5 an hour).
+    $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.9']);
+    foreach (range(1, 5) as $i) {
+        postForm($this, 'newsletter/subscribe', ['email' => "other{$i}@example.com"])->assertStatus(202);
+    }
+    postForm($this, 'newsletter/subscribe', ['email' => 'other6@example.com'])->assertStatus(429);
+});
+
+it('gives the per-address allowance back when the CMS could not be reached', function () {
+    config(['site.forms.turnstile_enabled' => false]);
+    $answers = [Http::response(['message' => 'down'], 503), Http::response(['status' => 'pending'], 202)];
+    Http::fake(function () use (&$answers) {
+        return array_shift($answers);
+    });
+    postForm($this, 'newsletter/subscribe', ['email' => 'retry@example.com'])->assertStatus(502);
+
+    $this->withServerVariables(['REMOTE_ADDR' => '198.51.100.200']);
+    postForm($this, 'newsletter/subscribe', ['email' => 'retry@example.com'])->assertStatus(202);
+
+    expect(Http::recorded(fn (ClientRequest $r) => str_ends_with($r->url(), '/internal/intake/newsletter')))->toHaveCount(2);
+});
