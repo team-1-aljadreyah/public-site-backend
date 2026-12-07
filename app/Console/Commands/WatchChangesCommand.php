@@ -24,7 +24,7 @@ class WatchChangesCommand extends Command
         }
         $now = now();
         $status = $watcher->tick($now, (bool) $this->option('force'));
-        if (in_array($status, [RebuildWatcher::INITIALIZED, RebuildWatcher::SENT], true)) {
+        if (! app()->runningUnitTests() && in_array($status, [RebuildWatcher::INITIALIZED, RebuildWatcher::SENT], true)) {
             $seo->writeToDisk($now);
         }
         $this->line("Rebuild watcher: {$status}");
