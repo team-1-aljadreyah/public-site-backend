@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\PublicApi;
 
+use App\Modules\Cms\CmsFeatures;
+use App\Modules\Cms\PublicVisibility as V;
 use App\Modules\ContentFiles\ContentFiles;
 use App\Modules\PublicApi\Support\Safe;
 use App\Modules\PublicApi\Support\Text;
@@ -12,28 +14,31 @@ use Illuminate\Support\Carbon;
 use XMLWriter;
 
 /**
- * Builds the canonical public sitemap.xml (XML 0.9 + xhtml:link hreflang + image:image)
- * and robots.txt server-side from published CMS data and static content/ files so Cloudflare
- * Pages only clones the finished artifacts at build time.
+ * Builds the canonical multilingual XML sitemap (Sitemaps 0.9 + verified ISO 639-1
+ * xhtml:link alternates + active image:loc tags) and robots.txt server-side from
+ * live published CMS records and content/ files.
  */
 final class SeoFilesBuilder
 {
     public const MAX_URLS = 50000;
 
-    private const MAX_IMAGES_PER_URL = 10;
+    private const MAX_IMAGES_PER_URL = 20;
 
-    /** BCP-47 hreflang codes emitted by the public site frontend. */
+    /**
+     * Validated ISO 639-1 (+ optional ISO 3166-1 Alpha-2 region) hreflang codes.
+     * Syriac (syr) has no ISO 639-1 two-letter code, so Syriac URLs are indexed as
+     * standalone <url> entries without emitting invalid hreflang="syr" annotations.
+     */
     private const HREFLANG_MAP = [
         'ar' => 'ar-IQ',
         'en' => 'en',
-        'ku' => 'ckb',
-        'syr' => 'syr',
+        'ku' => 'ku',
     ];
 
-    /** Content types whose canonical detail pages are built at /{lang}/news/{slug}. */
-    private const NEWS_DETAIL_TYPES = ['news', 'activity', 'visit', 'statement', 'speech', 'decision'];
+    /** Content types whose canonical detail pages exist at /{lang}/news/{slug} and /{lang}/photos/{slug}. */
+    private const EDITORIAL_DETAIL_TYPES = ['news', 'activity', 'visit', 'statement', 'speech', 'decision'];
 
-    /** Sections always omitted from search-engine sitemaps regardless of CMS settings. */
+    /** Sections permanently excluded from XML sitemaps. */
     private const ALWAYS_EXCLUDED_SECTIONS = ['search'];
 
     /** Utility/ephemeral routes disallowed from crawling in production robots.txt. */
@@ -51,6 +56,7 @@ final class SeoFilesBuilder
         private readonly SiteRepository $site,
         private readonly CmsExtrasRepository $extras,
         private readonly ContentFiles $files,
+        private readonly CmsFeatures $features,
     ) {}
 
     public function publicBaseUrl(): string
@@ -82,30 +88,51 @@ final class SeoFilesBuilder
             ...self::ALWAYS_EXCLUDED_SECTIONS,
             ...Text::strs($seo['sitemapExcluded'] ?? []),
         ]));
+        $redirectedPaths = $this->redirectFromLookup($this->extras->redirects());
 
         $index = $this->content->index($now);
         $records = $this->content->many(array_keys($index), $now);
-        $sectionLatest = $this->sectionLatestDates($records, $now);
-        $siteLatest = $this->maxIso($sectionLatest) ?? $this->formatIso($now);
+        $sectionLastMods = $this->sectionLatestDates($records);
+        $photoItemDates = array_values(array_filter(array_map(
+            fn (array $r): ?string => (in_array(Text::str($r['type'] ?? ''), self::EDITORIAL_DETAIL_TYPES, true) && count((array) ($r['photos'] ?? [])) > 0)
+                ? $this->formatIsoString($r['updated'] ?? $r['date'] ?? null)
+                : null,
+            $records
+        )));
+        $homeLastMod = $this->maxIso(array_filter([
+            $this->maxIso($sectionLastMods),
+            $this->homepageLastMod(),
+        ]));
+
+        $committeeLastMods = $this->committeeLastMods();
+        $infoLastMods = $this->infoDocumentLastMods();
+        $programmeLastMod = $this->programmeLastMod();
+        $biographyLastMod = $this->biographyLastMod();
+        $albumsData = $this->files->read('albums.json');
+        $downloadsData = $this->files->read('downloads.json');
 
         $entries = [];
 
-        // 1. Multilingual homepages
-        $this->appendMultilingualEntries($entries, $baseUrl, '', $enabledLangs, $defaultLang, $siteLatest, 'daily', '1.0');
+        // 1. Multilingual homepages (/{lang})
+        $this->appendMultilingualEntries($entries, $baseUrl, '', $enabledLangs, $defaultLang, $homeLastMod, [], $redirectedPaths);
 
-        // 2. Core static, listing, and published info sections
-        foreach ($this->indexableSections($excluded) as $section => $meta) {
-            $lastmod = $sectionLatest[$section] ?? $siteLatest;
-            $this->appendMultilingualEntries(
-                $entries,
-                $baseUrl,
-                '/'.$section,
-                $enabledLangs,
-                $defaultLang,
-                $lastmod,
-                $meta['changefreq'],
-                $meta['priority'],
-            );
+        // 2. Public section & fixed pages (use only genuine modification timestamps; omit if static)
+        $sectionTimestamps = [
+            ...$sectionLastMods,
+            'committees' => $this->maxIso($committeeLastMods),
+            'programme' => $programmeLastMod,
+            'biography' => $biographyLastMod,
+            'citizen-affairs' => $infoLastMods['citizen-affairs'] ?? null,
+            'faq' => $infoLastMods['faq'] ?? null,
+            'media-kit' => $infoLastMods['media-kit'] ?? null,
+            'accessibility' => $infoLastMods['accessibility'] ?? null,
+            'photos' => $this->maxIso(array_merge($photoItemDates, $this->albumDates($albumsData))),
+            'downloads' => $this->maxIso($this->downloadDates($downloadsData)),
+        ];
+
+        foreach ($this->indexableSections($excluded) as $section) {
+            $lastmod = $sectionTimestamps[$section] ?? $this->staticPageFileLastMod($section);
+            $this->appendMultilingualEntries($entries, $baseUrl, '/'.$section, $enabledLangs, $defaultLang, $lastmod, [], $redirectedPaths);
         }
 
         // 3. Live committees (/{lang}/committees/{slug})
@@ -115,22 +142,13 @@ final class SeoFilesBuilder
                 if ($slug === null) {
                     continue;
                 }
-                $images = $this->singleImageList($committee['image']['src'] ?? null, $committee['name'] ?? null);
-                $this->appendMultilingualEntries(
-                    $entries,
-                    $baseUrl,
-                    '/committees/'.$slug,
-                    $enabledLangs,
-                    $defaultLang,
-                    $this->formatDateOrFallback($committee['formed'] ?? null, $siteLatest),
-                    'weekly',
-                    '0.7',
-                    $images,
-                );
+                $lastmod = $committeeLastMods[$committee['id'] ?? ''] ?? $this->formatDate($committee['formed'] ?? null);
+                $images = $this->singleImageList($committee['image']['src'] ?? null);
+                $this->appendMultilingualEntries($entries, $baseUrl, '/committees/'.$slug, $enabledLangs, $defaultLang, $lastmod, $images, $redirectedPaths);
             }
         }
 
-        // 4. Published non-noindex content items (/{lang}/news/{slug}) and content photo albums (/{lang}/photos/{slug})
+        // 4. Published non-noindex editorial articles (/{lang}/news/{slug}) & photo albums (/{lang}/photos/{slug})
         foreach ($records as $record) {
             if (($record['noindex'] ?? false) === true) {
                 continue;
@@ -139,49 +157,23 @@ final class SeoFilesBuilder
             $section = Text::str($record['section'] ?? 'news');
             $type = Text::str($record['type'] ?? 'news');
             $slug = Safe::slug($record['slug'] ?? null);
-            if ($slug === null || in_array($section, $excluded, true)) {
+            if ($slug === null || in_array($section, $excluded, true) || ! in_array($type, self::EDITORIAL_DETAIL_TYPES, true)) {
                 continue;
             }
 
             $itemLangs = $this->availableItemLanguages($record, $enabledLangs, $defaultLang);
-            $lastmod = $this->formatIsoString($record['updated'] ?? $record['date'] ?? null) ?? $siteLatest;
-            $isRecent = $this->isWithinDays($record['date'] ?? null, $now, 30);
-            $changefreq = $isRecent ? 'weekly' : 'monthly';
-            $priority = $isRecent ? '0.8' : '0.7';
+            $lastmod = $this->formatIsoString($record['updated'] ?? $record['date'] ?? null);
             $images = $this->contentImages($record);
 
-            if (in_array($type, self::NEWS_DETAIL_TYPES, true)) {
-                $this->appendMultilingualEntries(
-                    $entries,
-                    $baseUrl,
-                    '/news/'.$slug,
-                    $itemLangs,
-                    $defaultLang,
-                    $lastmod,
-                    $changefreq,
-                    $priority,
-                    $images,
-                );
-            }
+            $this->appendMultilingualEntries($entries, $baseUrl, '/news/'.$slug, $itemLangs, $defaultLang, $lastmod, $images, $redirectedPaths);
 
             if (! in_array('photos', $excluded, true) && count((array) ($record['photos'] ?? [])) > 0) {
-                $this->appendMultilingualEntries(
-                    $entries,
-                    $baseUrl,
-                    '/photos/'.$slug,
-                    $itemLangs,
-                    $defaultLang,
-                    $lastmod,
-                    'monthly',
-                    '0.6',
-                    $images,
-                );
+                $this->appendMultilingualEntries($entries, $baseUrl, '/photos/'.$slug, $itemLangs, $defaultLang, $lastmod, $images, $redirectedPaths);
             }
         }
 
-        // 5. Dedicated albums from content/albums.json (/{lang}/photos/{slug})
+        // 5. Dedicated curated albums from content/albums.json (/{lang}/photos/{slug})
         if (! in_array('photos', $excluded, true)) {
-            $albumsData = $this->files->read('albums.json');
             foreach ((array) ($albumsData['albums'] ?? []) as $album) {
                 if (! is_array($album)) {
                     continue;
@@ -190,32 +182,22 @@ final class SeoFilesBuilder
                 if (Safe::slug($slug) === null) {
                     continue;
                 }
+                $lastmod = $this->formatDate($album['date'] ?? null);
                 $images = $this->albumImages($album);
-                $this->appendMultilingualEntries(
-                    $entries,
-                    $baseUrl,
-                    '/photos/'.$slug,
-                    $enabledLangs,
-                    $defaultLang,
-                    $this->formatDateOrFallback($album['date'] ?? null, $siteLatest),
-                    'monthly',
-                    '0.6',
-                    $images,
-                );
+                $this->appendMultilingualEntries($entries, $baseUrl, '/photos/'.$slug, $enabledLangs, $defaultLang, $lastmod, $images, $redirectedPaths);
             }
         }
 
-        return $this->renderXml(array_slice($entries, 0, self::MAX_URLS));
+        return $this->renderXml(array_slice(array_values($entries), 0, self::MAX_URLS));
     }
 
     public function buildRobots(CarbonInterface $now): string
     {
         $baseUrl = $this->publicBaseUrl();
-        $settings = $this->extras->settings();
 
         if (! config('site.robots_allow', true)) {
             return implode("\n", [
-                '# Robots policy (staging/non-production mode): block all crawlers.',
+                '# Robots policy (non-production mode): disallow crawling.',
                 'User-agent: *',
                 'Disallow: /',
                 '',
@@ -224,17 +206,10 @@ final class SeoFilesBuilder
 
         $lines = [
             '# Robots Exclusion Policy for '.$baseUrl,
-            '# Generated by Public Site Backend (UTC '.$now->copy()->utc()->format('Y-m-d\TH:i:s\Z').')',
+            'User-agent: *',
+            'Allow: /',
+            '',
         ];
-
-        if (($settings['maintenance']['enabled'] ?? false) === true) {
-            $lines[] = '# Note: site maintenance banner is currently active.';
-        }
-
-        $lines[] = '';
-        $lines[] = 'User-agent: *';
-        $lines[] = 'Allow: /';
-        $lines[] = '';
 
         foreach (self::ROBOTS_DISALLOW_PATHS as $path) {
             $lines[] = 'Disallow: '.$path;
@@ -301,59 +276,58 @@ final class SeoFilesBuilder
 
     /**
      * @param  list<string>  $excluded
-     * @return array<string, array{changefreq: string, priority: string}>
+     * @return list<string>
      */
     private function indexableSections(array $excluded): array
     {
         $sections = [
-            'news' => ['changefreq' => 'daily', 'priority' => '0.9'],
-            'decisions' => ['changefreq' => 'weekly', 'priority' => '0.9'],
-            'announcements' => ['changefreq' => 'daily', 'priority' => '0.9'],
-            'activities' => ['changefreq' => 'daily', 'priority' => '0.8'],
-            'visits' => ['changefreq' => 'weekly', 'priority' => '0.8'],
-            'statements' => ['changefreq' => 'weekly', 'priority' => '0.8'],
-            'speeches' => ['changefreq' => 'weekly', 'priority' => '0.8'],
-            'committees' => ['changefreq' => 'weekly', 'priority' => '0.8'],
-            'programme' => ['changefreq' => 'weekly', 'priority' => '0.8'],
-            'photos' => ['changefreq' => 'weekly', 'priority' => '0.7'],
-            'videos' => ['changefreq' => 'weekly', 'priority' => '0.7'],
-            'downloads' => ['changefreq' => 'weekly', 'priority' => '0.7'],
-            'archive' => ['changefreq' => 'weekly', 'priority' => '0.7'],
-            'about' => ['changefreq' => 'monthly', 'priority' => '0.7'],
-            'structure' => ['changefreq' => 'monthly', 'priority' => '0.7'],
-            'contact' => ['changefreq' => 'monthly', 'priority' => '0.7'],
-            'petitions' => ['changefreq' => 'monthly', 'priority' => '0.7'],
-            'social' => ['changefreq' => 'monthly', 'priority' => '0.6'],
-            'gov-links' => ['changefreq' => 'monthly', 'priority' => '0.6'],
-            'privacy' => ['changefreq' => 'yearly', 'priority' => '0.5'],
-            'sitemap' => ['changefreq' => 'weekly', 'priority' => '0.5'],
+            'news', 'decisions', 'announcements', 'activities', 'visits', 'statements', 'speeches',
+            'committees', 'programme', 'photos', 'videos', 'downloads', 'archive',
+            'about', 'structure', 'contact', 'petitions', 'social', 'gov-links', 'privacy', 'sitemap',
         ];
 
         $bioCode = $this->files->read('settings.json')['biographyPersonCode'] ?? null;
         if (is_string($bioCode) && $this->site->biography($bioCode) !== null) {
-            $sections['biography'] = ['changefreq' => 'monthly', 'priority' => '0.8'];
+            $sections[] = 'biography';
         }
 
         foreach ($this->extras->infoPageKeys() as $infoKey) {
-            if (! isset($sections[$infoKey])) {
-                $priority = in_array($infoKey, ['citizen-affairs', 'faq'], true) ? '0.8' : '0.6';
-                $sections[$infoKey] = ['changefreq' => 'monthly', 'priority' => $priority];
+            if (! in_array($infoKey, $sections, true)) {
+                $sections[] = $infoKey;
             }
         }
 
         foreach ($this->files->all() as $relative) {
-            if (preg_match('#^pages/([a-z0-9-]+)\.json$#', $relative, $m) && ! isset($sections[$m[1]])) {
-                $sections[$m[1]] = ['changefreq' => 'monthly', 'priority' => '0.6'];
+            if (preg_match('#^pages/([a-z0-9-]+)\.json$#', $relative, $m) && ! in_array($m[1], $sections, true)) {
+                $sections[] = $m[1];
             }
         }
 
-        return array_diff_key($sections, array_flip($excluded));
+        return array_values(array_diff($sections, $excluded));
+    }
+
+    /**
+     * @param  list<array{from: string, to: string, status: int}>  $redirects
+     * @return array<string, true>
+     */
+    private function redirectFromLookup(array $redirects): array
+    {
+        $set = [];
+        foreach ($redirects as $r) {
+            $from = rtrim((string) ($r['from'] ?? ''), '/');
+            if ($from !== '') {
+                $set[$from] = true;
+            }
+        }
+
+        return $set;
     }
 
     /**
      * @param  array<string, array<string, mixed>>  $entries
      * @param  list<string>  $langs
-     * @param  list<array{loc: string, title?: array<string, ?string>, caption?: array<string, ?string>}>  $images
+     * @param  list<string>  $images
+     * @param  array<string, true>  $redirectedPaths
      */
     private function appendMultilingualEntries(
         array &$entries,
@@ -361,50 +335,64 @@ final class SeoFilesBuilder
         string $suffixPath,
         array $langs,
         string $defaultLang,
-        string $lastmod,
-        string $changefreq,
-        string $priority,
-        array $images = [],
+        ?string $lastmod,
+        array $images,
+        array $redirectedPaths,
     ): void {
         if ($langs === []) {
             return;
         }
 
-        $alternates = [];
+        // Only emit URLs that are not redirected by seo_redirects
+        $indexableLangs = [];
         foreach ($langs as $lang) {
+            $relPath = rtrim('/'.$lang.$suffixPath, '/');
+            $unprefixed = $suffixPath === '' ? '/' : $suffixPath;
+            if (isset($redirectedPaths[$relPath]) || ($unprefixed !== '/' && isset($redirectedPaths[$unprefixed]))) {
+                continue;
+            }
+            $indexableLangs[] = $lang;
+        }
+
+        if ($indexableLangs === []) {
+            return;
+        }
+
+        // Build reciprocal ISO 639-1 hreflang cluster only for languages with valid hreflang tags
+        $hreflangLangs = array_values(array_filter(
+            $indexableLangs,
+            static fn (string $lang): bool => isset(self::HREFLANG_MAP[$lang])
+        ));
+
+        $alternates = [];
+        if (count($hreflangLangs) >= 2) {
+            foreach ($hreflangLangs as $lang) {
+                $alternates[] = [
+                    'hreflang' => self::HREFLANG_MAP[$lang],
+                    'href' => $baseUrl.'/'.$lang.$suffixPath,
+                ];
+            }
+            $fallbackLang = in_array($defaultLang, $hreflangLangs, true) ? $defaultLang : $hreflangLangs[0];
             $alternates[] = [
-                'hreflang' => self::HREFLANG_MAP[$lang] ?? $lang,
-                'href' => $baseUrl.'/'.$lang.$suffixPath,
+                'hreflang' => 'x-default',
+                'href' => $baseUrl.'/'.$fallbackLang.$suffixPath,
             ];
         }
-        $fallbackLang = in_array($defaultLang, $langs, true) ? $defaultLang : $langs[0];
-        $alternates[] = [
-            'hreflang' => 'x-default',
-            'href' => $baseUrl.'/'.$fallbackLang.$suffixPath,
-        ];
 
-        foreach ($langs as $lang) {
+        $cappedImages = array_slice($images, 0, self::MAX_IMAGES_PER_URL);
+
+        foreach ($indexableLangs as $lang) {
             $loc = $baseUrl.'/'.$lang.$suffixPath;
             if (isset($entries[$loc])) {
                 continue;
             }
 
-            $localizedImages = [];
-            foreach (array_slice($images, 0, self::MAX_IMAGES_PER_URL) as $img) {
-                $localizedImages[] = [
-                    'loc' => $img['loc'],
-                    'title' => $this->pickLocalizedText($img['title'] ?? [], $lang, $fallbackLang),
-                    'caption' => $this->pickLocalizedText($img['caption'] ?? [], $lang, $fallbackLang),
-                ];
-            }
-
             $entries[$loc] = [
                 'loc' => $loc,
                 'lastmod' => $lastmod,
-                'changefreq' => $changefreq,
-                'priority' => $priority,
-                'alternates' => $alternates,
-                'images' => $localizedImages,
+                // Do not emit ISO 639-1 cluster links on non-ISO-639-1 language pages (e.g. /syr) to preserve strict cluster reciprocity
+                'alternates' => isset(self::HREFLANG_MAP[$lang]) ? $alternates : [],
+                'images' => $cappedImages,
             ];
         }
     }
@@ -430,7 +418,7 @@ final class SeoFilesBuilder
      * @param  array<string, array<string, mixed>>  $records
      * @return array<string, string>
      */
-    private function sectionLatestDates(array $records, CarbonInterface $now): array
+    private function sectionLatestDates(array $records): array
     {
         $latest = [];
         foreach ($records as $r) {
@@ -440,104 +428,200 @@ final class SeoFilesBuilder
                 $latest[$section] = $iso;
             }
         }
-        $latest['archive'] = $this->maxIso($latest) ?? $this->formatIso($now);
+        $archiveMax = $this->maxIso($latest);
+        if ($archiveMax !== null) {
+            $latest['archive'] = $archiveMax;
+        }
 
         return $latest;
     }
 
+    private function homepageLastMod(): ?string
+    {
+        try {
+            $publishedAt = V::db()->table('homepage_versions')
+                ->where('version_type', 'live')
+                ->max('published_at');
+
+            return $this->formatIsoString($publishedAt);
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    /** @return array<string, string> */
+    private function committeeLastMods(): array
+    {
+        $out = [];
+        try {
+            foreach (V::liveCommittees()->get(['committee_id', 'updated_at']) as $row) {
+                $iso = $this->formatIsoString($row->updated_at);
+                if ($iso !== null) {
+                    $out[(string) $row->committee_id] = $iso;
+                }
+            }
+        } catch (\Throwable) {
+        }
+
+        return $out;
+    }
+
+    /** @return array<string, string> */
+    private function infoDocumentLastMods(): array
+    {
+        if (! $this->features->infoPages()) {
+            return [];
+        }
+
+        $byDoc = array_flip(CmsExtrasRepository::INFO_PAGES);
+        $out = [];
+        try {
+            // published_at, not updated_at: only granted columns can be read (CmsTables::CORE).
+            foreach (V::db()->table('info_documents')->whereNotNull('live_json')->get(['doc_key', 'published_at']) as $row) {
+                $pageKey = $byDoc[(string) $row->doc_key] ?? null;
+                $iso = $this->formatIsoString($row->published_at);
+                if ($pageKey !== null && $iso !== null) {
+                    $out[$pageKey] = $iso;
+                }
+            }
+        } catch (\Throwable) {
+        }
+
+        return $out;
+    }
+
+    private function programmeLastMod(): ?string
+    {
+        if (! $this->features->programme()) {
+            return null;
+        }
+        try {
+            $val = V::db()->table('programme_file_versions')
+                ->where('version_type', 'live')
+                ->max('updated_at');
+
+            return $this->formatIsoString($val);
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
     /**
-     * @param  array<string, string>  $dates
+     * The biography has no date we may read: people's granted columns are id, code and
+     * approved_snapshot_json only (CmsTables::CORE), so it falls back to its page file's date.
+     */
+    private function biographyLastMod(): ?string
+    {
+        return null;
+    }
+
+    /**
+     * @param  array<string, mixed>  $albumsData
+     * @return list<string>
+     */
+    private function albumDates(array $albumsData): array
+    {
+        $out = [];
+        foreach ((array) ($albumsData['albums'] ?? []) as $album) {
+            $d = $this->formatDate($album['date'] ?? null);
+            if ($d !== null) {
+                $out[] = $d;
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * @param  array<string, mixed>  $downloadsData
+     * @return list<string>
+     */
+    private function downloadDates(array $downloadsData): array
+    {
+        $out = [];
+        foreach ((array) ($downloadsData['files'] ?? []) as $file) {
+            $d = $this->formatDate($file['date'] ?? null);
+            if ($d !== null) {
+                $out[] = $d;
+            }
+        }
+
+        return $out;
+    }
+
+    private function staticPageFileLastMod(string $section): ?string
+    {
+        $path = rtrim((string) config('site.content_path', base_path('content')), DIRECTORY_SEPARATOR)
+            .DIRECTORY_SEPARATOR.'pages'.DIRECTORY_SEPARATOR."{$section}.json";
+        if (! is_file($path)) {
+            return null;
+        }
+        $mtime = @filemtime($path);
+
+        return is_int($mtime) ? Carbon::createFromTimestampUTC($mtime)->format('Y-m-d\TH:i:s\Z') : null;
+    }
+
+    /**
+     * @param  array<array-key, ?string>  $dates
      */
     private function maxIso(array $dates): ?string
     {
-        if ($dates === []) {
+        $valid = array_values(array_filter($dates, static fn (?string $d): bool => is_string($d) && $d !== ''));
+        if ($valid === []) {
             return null;
         }
-        rsort($dates);
+        rsort($valid);
 
-        return $dates[0];
+        return $valid[0];
     }
 
     /**
      * @param  array<string, mixed>  $record
-     * @return list<array{loc: string, title?: array<string, ?string>, caption?: array<string, ?string>}>
+     * @return list<string>
      */
     private function contentImages(array $record): array
     {
-        $titles = [];
-        foreach (Text::LANGS as $lang) {
-            $t = $record['texts'][$lang]['title'] ?? null;
-            if (is_string($t) && trim($t) !== '') {
-                $titles[$lang] = trim($t);
-            }
-        }
-
         $urls = [];
         $coverSrc = Safe::httpsUrl($record['image']['src'] ?? null);
         if ($coverSrc !== null) {
-            $urls[$coverSrc] = ['loc' => $coverSrc, 'title' => $titles];
+            $urls[$coverSrc] = true;
         }
         foreach ((array) ($record['photos'] ?? []) as $photo) {
             $src = Safe::httpsUrl($photo['src'] ?? null);
-            if ($src !== null && ! isset($urls[$src])) {
-                $urls[$src] = ['loc' => $src, 'title' => $titles];
+            if ($src !== null) {
+                $urls[$src] = true;
             }
         }
 
-        return array_values($urls);
+        return array_keys($urls);
     }
 
     /**
      * @param  array<string, mixed>  $album
-     * @return list<array{loc: string, title?: array<string, ?string>, caption?: array<string, ?string>}>
+     * @return list<string>
      */
     private function albumImages(array $album): array
     {
         $urls = [];
-        $albumTitle = is_array($album['title'] ?? null) ? $album['title'] : [];
         foreach ((array) ($album['photos'] ?? []) as $photo) {
             if (! is_array($photo)) {
                 continue;
             }
             $src = Safe::httpsUrl($photo['src'] ?? null);
-            if ($src !== null && ! isset($urls[$src])) {
-                $alt = is_array($photo['alt'] ?? null) ? $photo['alt'] : $albumTitle;
-                $cap = is_array($photo['caption'] ?? null) ? $photo['caption'] : [];
-                $urls[$src] = ['loc' => $src, 'title' => $alt, 'caption' => $cap];
+            if ($src !== null) {
+                $urls[$src] = true;
             }
         }
 
-        return array_values($urls);
+        return array_keys($urls);
     }
 
-    /**
-     * @return list<array{loc: string, title?: array<string, ?string>, caption?: array<string, ?string>}>
-     */
-    private function singleImageList(mixed $src, mixed $names): array
+    /** @return list<string> */
+    private function singleImageList(mixed $src): array
     {
         $valid = Safe::httpsUrl($src);
-        if ($valid === null) {
-            return [];
-        }
 
-        return [['loc' => $valid, 'title' => is_array($names) ? $names : []]];
-    }
-
-    /** @param array<string, mixed> $map */
-    private function pickLocalizedText(array $map, string $lang, string $fallbackLang): ?string
-    {
-        $candidate = $map[$lang] ?? $map[$fallbackLang] ?? null;
-        if (! is_string($candidate)) {
-            return null;
-        }
-        $trimmed = trim(preg_replace('/\s+/u', ' ', $candidate) ?? '');
-
-        return $trimmed !== '' ? mb_substr($trimmed, 0, 200) : null;
-    }
-
-    private function formatIso(CarbonInterface $dt): string
-    {
-        return $dt->copy()->utc()->format('Y-m-d\TH:i:s\Z');
+        return $valid !== null ? [$valid] : [];
     }
 
     private function formatIsoString(mixed $value): ?string
@@ -552,28 +636,14 @@ final class SeoFilesBuilder
         }
     }
 
-    private function formatDateOrFallback(mixed $value, string $fallback): string
+    /** Format YYYY-MM-DD dates cleanly as W3C Date without inventing time-of-day. */
+    private function formatDate(mixed $value): ?string
     {
-        if (! is_string($value) || trim($value) === '') {
-            return $fallback;
+        if (! is_string($value) || preg_match('/^\d{4}-\d{2}-\d{2}$/', trim($value)) !== 1) {
+            return null;
         }
-        try {
-            return Carbon::parse($value, 'UTC')->utc()->format('Y-m-d\TH:i:s\Z');
-        } catch (\Throwable) {
-            return $fallback;
-        }
-    }
 
-    private function isWithinDays(mixed $value, CarbonInterface $now, int $days): bool
-    {
-        if (! is_string($value) || trim($value) === '') {
-            return false;
-        }
-        try {
-            return Carbon::parse($value)->greaterThanOrEqualTo($now->copy()->subDays($days));
-        } catch (\Throwable) {
-            return false;
-        }
+        return trim($value);
     }
 
     /**
@@ -590,6 +660,20 @@ final class SeoFilesBuilder
     /** @param list<array<string, mixed>> $entries */
     private function renderXml(array $entries): string
     {
+        $hasAlternates = false;
+        $hasImages = false;
+        foreach ($entries as $entry) {
+            if ($entry['alternates'] !== []) {
+                $hasAlternates = true;
+            }
+            if ($entry['images'] !== []) {
+                $hasImages = true;
+            }
+            if ($hasAlternates && $hasImages) {
+                break;
+            }
+        }
+
         $w = new XMLWriter;
         $w->openMemory();
         $w->setIndent(true);
@@ -598,15 +682,19 @@ final class SeoFilesBuilder
 
         $w->startElement('urlset');
         $w->writeAttribute('xmlns', 'http://www.sitemaps.org/schemas/sitemap/0.9');
-        $w->writeAttribute('xmlns:xhtml', 'http://www.w3.org/1999/xhtml');
-        $w->writeAttribute('xmlns:image', 'http://www.google.com/schemas/sitemap-image/1.1');
+        if ($hasAlternates) {
+            $w->writeAttribute('xmlns:xhtml', 'http://www.w3.org/1999/xhtml');
+        }
+        if ($hasImages) {
+            $w->writeAttribute('xmlns:image', 'http://www.google.com/schemas/sitemap-image/1.1');
+        }
 
         foreach ($entries as $entry) {
             $w->startElement('url');
             $w->writeElement('loc', self::xmlText($entry['loc']));
-            $w->writeElement('lastmod', $entry['lastmod']);
-            $w->writeElement('changefreq', $entry['changefreq']);
-            $w->writeElement('priority', $entry['priority']);
+            if ($entry['lastmod'] !== null) {
+                $w->writeElement('lastmod', $entry['lastmod']);
+            }
 
             foreach ($entry['alternates'] as $alt) {
                 $w->startElement('xhtml:link');
@@ -616,15 +704,9 @@ final class SeoFilesBuilder
                 $w->endElement();
             }
 
-            foreach ($entry['images'] as $img) {
+            foreach ($entry['images'] as $imageLoc) {
                 $w->startElement('image:image');
-                $w->writeElement('image:loc', self::xmlText($img['loc']));
-                if ($img['title'] !== null) {
-                    $w->writeElement('image:title', self::xmlText($img['title']));
-                }
-                if ($img['caption'] !== null) {
-                    $w->writeElement('image:caption', self::xmlText($img['caption']));
-                }
+                $w->writeElement('image:loc', self::xmlText($imageLoc));
                 $w->endElement();
             }
 

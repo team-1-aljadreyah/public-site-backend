@@ -20,12 +20,12 @@ afterEach(function () {
     Carbon::setTestNow();
 });
 
-it('builds a valid multilingual and image XML sitemap respecting exclusions and noindex', function () {
+it('builds a valid multilingual and image XML sitemap respecting ISO 639-1 hreflang, Syriac inclusion, redirects, exclusions, and noindex', function () {
     if (cmsBelowV3()) {
         $this->markTestSkipped('Uses the live CMS media columns (v3).');
     }
     cms()->table('cms_settings')->insert([
-        ['group_key' => 'languages', 'value_json' => json_encode(['order' => ['ar', 'en', 'ku', 'syr'], 'enabled' => ['ar', 'en', 'ku']]), 'secret_encrypted' => null],
+        ['group_key' => 'languages', 'value_json' => json_encode(['order' => ['ar', 'en', 'ku', 'syr'], 'enabled' => ['ar', 'en', 'ku', 'syr']]), 'secret_encrypted' => null],
     ]);
     cms()->table('seo_settings')->insert([
         'id' => 1,
@@ -34,6 +34,9 @@ it('builds a valid multilingual and image XML sitemap respecting exclusions and 
         'share_image_id' => null,
         'sitemap_excluded_json' => json_encode(['search', 'privacy', 'decisions']),
         'updated_at' => ts($this->now),
+    ]);
+    cms()->table('seo_redirects')->insert([
+        ['id' => 'red_1', 'from_path' => '/gov-links', 'to_path' => '/about', 'code' => 301],
     ]);
     cms()->table('media_assets')->insert([
         'id' => 'm_hero1',
@@ -61,6 +64,7 @@ it('builds a valid multilingual and image XML sitemap respecting exclusions and 
         ->update(['title' => 'خبر رسمي & مهم', 'seo_slug' => 'official-news-story']);
     cmsTranslation('c_news_pub', 'en', $this->now, ['title' => 'Official news story', 'status' => 'approved']);
     cmsTranslation('c_news_pub', 'ku', $this->now, ['title' => 'هەواڵی فەرمی', 'status' => 'draft']);
+    cmsTranslation('c_news_pub', 'syr', $this->now, ['title' => 'ܛܒܐ ܪܘܫܡܝܐ', 'status' => 'approved']);
 
     cmsContent('c_secret_noindex', $this->now->copy()->subDays(1), [
         'type' => 'news',
@@ -81,6 +85,7 @@ it('builds a valid multilingual and image XML sitemap respecting exclusions and 
 
     cmsContent('c_announcement_pub', $this->now->copy()->subDays(1), [
         'type' => 'announcement',
+        'photos_json' => json_encode(['m_hero1']),
     ]);
     cms()->table('content_translations')
         ->where('content_id', 'c_announcement_pub')
@@ -109,27 +114,44 @@ it('builds a valid multilingual and image XML sitemap respecting exclusions and 
     $doc = new DOMDocument;
     expect($doc->loadXML($xml))->toBeTrue();
 
+    // All enabled languages (including Syriac) appear as indexable <loc> entries
     expect($xml)->toContain('<loc>https://mp.ama8.uk/ar</loc>')
         ->toContain('<loc>https://mp.ama8.uk/en</loc>')
         ->toContain('<loc>https://mp.ama8.uk/ku</loc>')
-        ->not->toContain('https://mp.ama8.uk/syr')
+        ->toContain('<loc>https://mp.ama8.uk/syr</loc>')
+        // ISO 639-1 hreflang annotations are valid; 3-letter syr and ckb are never emitted
         ->toContain('hreflang="ar-IQ"')
-        ->toContain('hreflang="ckb"')
+        ->toContain('hreflang="en"')
+        ->toContain('hreflang="ku"')
         ->toContain('hreflang="x-default"')
+        ->not->toContain('hreflang="ckb"')
+        ->not->toContain('hreflang="syr"')
+        // Deprecated tags are omitted
+        ->not->toContain('<changefreq>')
+        ->not->toContain('<priority>')
+        ->not->toContain('<image:title>')
+        ->not->toContain('<image:caption>')
+        // Valid detail, committee, photo, and approved Syriac article URLs are included
         ->toContain('<loc>https://mp.ama8.uk/ar/news</loc>')
         ->toContain('<loc>https://mp.ama8.uk/ar/committees/strategic-projects</loc>')
         ->toContain('<loc>https://mp.ama8.uk/ar/news/official-news-story</loc>')
         ->toContain('<loc>https://mp.ama8.uk/en/news/official-news-story</loc>')
+        ->toContain('<loc>https://mp.ama8.uk/syr/news/official-news-story</loc>')
         ->toContain('<loc>https://mp.ama8.uk/ar/photos/official-news-story</loc>')
         ->toContain('<image:loc>https://storage.ama8.uk/public/2026/12/cover.jpg</image:loc>')
         ->toContain('<image:loc>https://storage.ama8.uk/public/2026/12/hero.jpg</image:loc>')
+        // Draft translations, noindex items, excluded sections, redirected paths, and 404 announcement photo paths are omitted
         ->not->toContain('ku/news/official-news-story')
         ->not->toContain('hidden-noindex-item')
         ->not->toContain('excluded-decision')
         ->not->toContain('/ar/decisions')
         ->not->toContain('/ar/privacy')
         ->not->toContain('/ar/search')
-        ->not->toContain('/news/official-notice');
+        ->not->toContain('/news/official-notice')
+        ->not->toContain('/photos/official-notice')
+        // A CMS redirect from a real page (/gov-links) is dropped from _redirects (it would hide the page),
+        // so the page still exists and stays in the sitemap.
+        ->toContain('<loc>https://mp.ama8.uk/ar/gov-links</loc>');
 });
 
 it('builds a canonical robots.txt and supports staging disallow mode', function () {
@@ -143,7 +165,9 @@ it('builds a canonical robots.txt and supports staging disallow mode', function 
         ->toContain('Allow: /')
         ->toContain('Disallow: /*/search')
         ->toContain('Disallow: /*/newsletter/confirm')
+        ->toContain('Disallow: /*/newsletter/unsubscribe')
         ->toContain('Disallow: /api/')
+        ->toContain('Disallow: /cdn-cgi/')
         ->toContain('Sitemap: https://mp.ama8.uk/sitemap.xml');
 
     config(['site.robots_allow' => false]);

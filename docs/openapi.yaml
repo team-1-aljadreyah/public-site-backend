@@ -431,7 +431,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthenticated' }
   /public/sitemap.xml:
     get:
-      summary: Pre-built canonical XML sitemap (multilingual xhtml:link alternates + image:image extension) cloned verbatim by Cloudflare Pages
+      summary: Pre-built canonical XML sitemap (valid ISO 639-1 xhtml:link alternates + image:loc tags) cloned verbatim by Cloudflare Pages
       responses:
         '200': { description: Valid Sitemap 0.9 UTF-8 XML document, content: { application/xml: { schema: { type: string } } } }
         '401': { $ref: '#/components/responses/Unauthenticated' }

@@ -35,6 +35,8 @@
         <env name="SITE_MEDIA_BASE_URL" value=""/>
         <env name="SITE_PUBLIC_URL" value="https://mp.ama8.uk"/>
         <env name="SITE_ROBOTS_ALLOW" value="true"/>
+        <!-- Tests never write the real SEO files (storage/app/public-seo): only this throwaway folder. -->
+        <env name="SITE_SEO_BUILD_PATH" value="storage/framework/testing/public-seo"/>
         <env name="FORMS_INTAKE_URL" value=""/>
         <env name="FORMS_INTAKE_KEY" value=""/>
         <env name="TURNSTILE_SECRET_KEY" value=""/>
