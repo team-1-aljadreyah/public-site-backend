@@ -11,15 +11,27 @@ class PruneCacheCommand extends Command
 {
     protected $signature = 'site:prune-cache';
 
-    protected $description = 'Delete expired entries from the file cache (rate-limit counters, health check).';
+    protected $description = 'Delete expired entries from the file cache (rate-limit counters, health check) and its locks.';
 
     public function handle(): int
     {
-        $dir = (string) config('cache.stores.file.path', storage_path('framework/cache/data'));
-        if (! File::isDirectory($dir)) {
-            $this->line('Pruned 0 expired cache files.');
+        $data = (string) config('cache.stores.file.path', storage_path('framework/cache/data'));
+        // Locks have their own folder; releasing one deletes its file but leaves its two hash folders.
+        $locks = (string) config('cache.stores.file.lock_path', $data);
+        $deleted = 0;
+        foreach (array_unique([$data, $locks]) as $dir) {
+            $deleted += $this->prune($dir);
+        }
 
-            return self::SUCCESS;
+        $this->line("Pruned {$deleted} expired cache files.");
+
+        return self::SUCCESS;
+    }
+
+    private function prune(string $dir): int
+    {
+        if (! File::isDirectory($dir)) {
+            return 0;
         }
 
         $now = time();
@@ -48,8 +60,6 @@ class PruneCacheCommand extends Command
             }
         }
 
-        $this->line("Pruned {$deleted} expired cache files.");
-
-        return self::SUCCESS;
+        return $deleted;
     }
 }

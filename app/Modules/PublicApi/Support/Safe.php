@@ -62,6 +62,12 @@ final class Safe
             return null;
         }
         $value = 'https://'.substr($value, 8);
+        // ASCII host only, checked byte by byte: under /iu, [a-z] also matches the Kelvin sign (U+212A)
+        // and the long s (U+017F), which browsers turn into "k" and "s" (www.youtubekids.com).
+        $host = parse_url($value, PHP_URL_HOST);
+        if (! is_string($host) || preg_match('/^[A-Za-z0-9.-]+\z/', $host) !== 1) {
+            return null;
+        }
         $port = parse_url($value, PHP_URL_PORT);
         if (preg_match('#^https://[^/?\#]*:\d#', $value) && (! is_int($port) || $port < 1 || $port > 65535)) {
             return null;
@@ -230,25 +236,32 @@ final class Safe
         return $out;
     }
 
+    /** Marks read per text node, at most (the editor never puts more than a few on one). */
+    private const MAX_MARKS_SCANNED = 32;
+
+    /**
+     * At most one mark of each type per text node, as the editor's schema allows: repeated marks
+     * would make rendering quadratic (each one wraps the whole text again).
+     */
     private static function marks(mixed $marks): array
     {
         $out = [];
-        foreach (is_array($marks) ? $marks : [] as $mark) {
+        foreach (array_slice(is_array($marks) ? $marks : [], 0, self::MAX_MARKS_SCANNED) as $mark) {
             $type = is_array($mark) ? ($mark['type'] ?? null) : null;
-            if (! is_string($type) || ! in_array($type, self::MARKS, true)) {
+            if (! is_string($type) || ! in_array($type, self::MARKS, true) || isset($out[$type])) {
                 continue;
             }
             if ($type !== 'link') {
-                $out[] = ['type' => $type];
+                $out[$type] = ['type' => $type];
 
                 continue;
             }
             $href = self::href($mark['attrs']['href'] ?? null);
             if ($href !== null) {
-                $out[] = ['type' => 'link', 'attrs' => ['href' => $href]];
+                $out['link'] = ['type' => 'link', 'attrs' => ['href' => $href]];
             }
         }
 
-        return $out;
+        return array_values($out);
     }
 }

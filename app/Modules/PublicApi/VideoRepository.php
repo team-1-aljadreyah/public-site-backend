@@ -12,6 +12,7 @@ use App\Modules\PublicApi\Support\Text;
 use App\Modules\PublicApi\Support\VideoLink;
 use App\Modules\PublicApi\Support\Vtt;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Videos of the CMS media library (Rumble, or the office's Facebook page: Support\VideoLink).
@@ -38,13 +39,20 @@ final class VideoRepository
     }
 
     /**
-     * Every public, playable video of the library, newest first (also those not attached to any item).
+     * The ids of every public, playable video of the library, newest first (also those not attached
+     * to any item). Only the light link columns are read: callers page these ids, then load just
+     * that page with byIds() (captions and transcripts are heavy).
      *
-     * @return array<string, array<string, mixed>>
+     * @return list<string>
      */
-    public function library(): array
+    public function libraryIds(): array
     {
-        return $this->load(fn (Builder $q) => $q->orderByDesc('media_assets.updated_at')->orderBy('media_videos.media_id')->limit(2000));
+        $rows = $this->base()->orderByDesc('media_assets.updated_at')->orderBy('media_videos.media_id')->limit(2000)
+            ->get(['media_videos.media_id', 'media_videos.source_url', 'media_videos.embed_url', 'media_videos.oembed_status',
+                ...(app(CmsFeatures::class)->videoDetails() ? ['media_videos.platform'] : [])]);
+
+        return array_values(array_map(static fn ($row): string => (string) $row->media_id,
+            array_filter($rows->all(), static fn ($row): bool => self::link($row) !== null)));
     }
 
     /**
@@ -69,15 +77,42 @@ final class VideoRepository
         return array_fill_keys(array_map('strval', $query->distinct()->pluck('video_id')->all()), true);
     }
 
-    /** @return array<string, array<string, mixed>> */
-    private function load(callable $scope): array
+    /**
+     * Captions loaded by one request, at most: one request (one page) must never load an unbounded
+     * amount of caption text, whatever the CMS holds. Past this, the remaining tracks are null.
+     */
+    public const MAX_CAPTION_BYTES_PER_REQUEST = 4 * 1024 * 1024;
+
+    public const MAX_CUES_PER_REQUEST = 30000;
+
+    private function base(): Builder
     {
-        $query = V::db()->table('media_videos')
+        return V::db()->table('media_videos')
             ->join('media_assets', 'media_assets.id', '=', 'media_videos.media_id')
             ->where('media_assets.kind', 'video')
             ->where('media_assets.visibility', 'public');
+    }
+
+    /**
+     * Every link is checked by its own rules. The CMS's `platform` (default 'rumble', so videos saved
+     * before C101 may be mislabelled) only decides which check runs first. Null: not ready, or a link
+     * we don't serve (other host, YouTube, someone else's page…).
+     *
+     * @return array<string, mixed>|null
+     */
+    private static function link(object $row): ?array
+    {
+        $rumble = fn (): ?array => $row->oembed_status === 'ready' ? VideoLink::rumble($row->embed_url, $row->source_url) : null;
+        $facebook = fn (): ?array => VideoLink::facebookAny($row->source_url);
+
+        return ($row->platform ?? null) === 'facebook' ? ($facebook() ?? $rumble()) : ($rumble() ?? $facebook());
+    }
+
+    /** @return array<string, array<string, mixed>> */
+    private function load(callable $scope): array
+    {
         $details = app(CmsFeatures::class)->videoDetails();
-        $rows = $scope($query)->get([...self::COLUMNS, ...($details ? ['media_videos.length', 'media_videos.platform'] : [])]);
+        $rows = $scope($this->base())->get([...self::COLUMNS, ...($details ? ['media_videos.length', 'media_videos.platform'] : [])]);
         if ($rows->isEmpty()) {
             return [];
         }
@@ -93,23 +128,13 @@ final class VideoRepository
             }
         }
 
-        $captions = [];
-        foreach (V::db()->table('media_captions')->whereIn('media_id', $rows->pluck('media_id'))->get(['media_id', 'lang', 'vtt_content']) as $row) {
-            $cues = Vtt::cues((string) $row->vtt_content);
-            if ($cues !== []) {
-                $captions[$row->media_id][$row->lang] = $cues;
-            }
-        }
+        $captions = $this->captions($rows->pluck('media_id')->all());
 
         $out = [];
         foreach ($rows as $row) {
-            // Every link is checked by its own rules. The CMS's `platform` (default 'rumble', so videos
-            // saved before C101 may be mislabelled) only decides which check runs first.
-            $rumble = fn (): ?array => $row->oembed_status === 'ready' ? VideoLink::rumble($row->embed_url, $row->source_url) : null;
-            $facebook = fn (): ?array => VideoLink::facebookAny($row->source_url);
-            $link = ($row->platform ?? null) === 'facebook' ? ($facebook() ?? $rumble()) : ($rumble() ?? $facebook());
+            $link = self::link($row);
             if ($link === null) {
-                continue; // not ready, or a link we don't serve (other host, YouTube, someone else's page…)
+                continue;
             }
             $tracks = [];
             foreach (Text::LANGS as $lang) {
@@ -133,6 +158,43 @@ final class VideoRepository
         }
 
         return $out;
+    }
+
+    /**
+     * Caption cues for these videos, within the per-request budget. The text is cut in SQL (never more
+     * than Vtt::MAX_BYTES characters leaves the database per file) and fetched in small chunks, so
+     * memory stays bounded by the budget, not by what the CMS holds.
+     *
+     * @param  list<string>  $mediaIds
+     * @return array<string, array<string, list<array{from: float, to: float, text: string}>>>
+     */
+    private function captions(array $mediaIds): array
+    {
+        $captions = [];
+        $bytes = 0;
+        $cues = 0;
+        foreach (array_chunk($mediaIds, 50) as $chunk) {
+            $rows = V::db()->table('media_captions')->whereIn('media_id', $chunk)
+                ->orderBy('media_id')->orderBy('lang')
+                ->get(['media_id', 'lang', V::db()->raw('substr(vtt_content, 1, '.Vtt::MAX_BYTES.') as vtt_content')]);
+            foreach ($rows as $row) {
+                $raw = (string) $row->vtt_content;
+                $parsed = Vtt::cues($raw);
+                if ($parsed === []) {
+                    continue;
+                }
+                $bytes += strlen($raw);
+                $cues += count($parsed);
+                if ($bytes > self::MAX_CAPTION_BYTES_PER_REQUEST || $cues > self::MAX_CUES_PER_REQUEST) {
+                    Log::warning('Caption budget reached: later captions in this response are left out.', ['media_id' => (string) $row->media_id]);
+
+                    return $captions;
+                }
+                $captions[(string) $row->media_id][(string) $row->lang] = $parsed;
+            }
+        }
+
+        return $captions;
     }
 
     /** Plain text, one line, at most 200 characters; empty → null. */

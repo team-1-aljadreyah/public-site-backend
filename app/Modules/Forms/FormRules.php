@@ -319,6 +319,9 @@ final class FormRules
             $data = substr($pdf, $start, $end - $start);
             $offset = (int) strpos($pdf, 'endstream', $end) + 9;
 
+            if (preg_match('#/(F|FFilter|FDecodeParms)(?![A-Za-z0-9])#', $dict)) {
+                return false; // the data is kept in another file (/F), with or without /Filter
+            }
             if ($filters === [] || array_diff($filters, self::PDF_IMAGE_FILTERS) === []) {
                 continue; // plain (already checked with the file) or a picture
             }
@@ -339,15 +342,26 @@ final class FormRules
         return true;
     }
 
-    /** The stream's own dictionary ("N G obj << … >>" right before "stream"), names decoded; null if not found. */
+    /**
+     * The stream's own dictionary ("N G obj << … >>" right before "stream"), names decoded; null if it
+     * can't be found for certain. Only the text after the previous object (its "endobj"/"endstream", or
+     * the start of the file) is read, and it must hold exactly one "N G obj": a second one would be
+     * inside a string or a comment, and the dictionary read after it would be the wrong one.
+     */
     private static function pdfStreamDict(string $pdf, int $streamAt): ?string
     {
-        $head = substr($pdf, max(0, $streamAt - 4096), min(4096, $streamAt));
-        if (! preg_match_all('/\d+\s+\d+\s+obj(?![A-Za-z0-9])/', $head, $objs, PREG_OFFSET_CAPTURE)) {
-            return null; // too far back (or no object at all): we can't tell which dictionary applies
+        $from = max(0, $streamAt - 4096);
+        $head = substr($pdf, $from, $streamAt - $from);
+        $ends = array_filter([strrpos($head, 'endobj'), strrpos($head, 'endstream')], static fn ($at): bool => $at !== false);
+        if ($ends !== []) {
+            $head = substr($head, max($ends));
+        } elseif ($from > 0) {
+            return null; // the previous object is too far back: we can't tell where this one starts
         }
-        $last = end($objs[0]);
-        $dict = trim(substr($head, $last[1] + strlen($last[0])));
+        if (preg_match_all('/\d+\s+\d+\s+obj(?![A-Za-z0-9])/', $head, $objs, PREG_OFFSET_CAPTURE) !== 1) {
+            return null; // no object, or "N G obj" also inside a string or a comment
+        }
+        $dict = trim(substr($head, $objs[0][0][1] + strlen($objs[0][0][0])));
 
         return str_starts_with($dict, '<<') && str_ends_with($dict, '>>') ? self::pdfNames($dict) : null;
     }

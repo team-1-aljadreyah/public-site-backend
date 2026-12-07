@@ -108,10 +108,12 @@ class PublicApiController extends Controller
         if ($attached === null) {
             Log::warning('The public_site_video_links view is missing: /public/videos lists nothing. Run php artisan site:grants-sql.');
         }
-        $library = $attached === null ? [] : array_diff_key($this->videos->library(), $attached);
-        [$pageIds, $meta] = $this->paginate(array_keys($library), $page);
+        // Page on ids first, then load only that page (captions and transcripts are heavy).
+        $ids = $attached === null ? [] : array_values(array_filter($this->videos->libraryIds(), static fn (string $id): bool => ! isset($attached[$id])));
+        [$pageIds, $meta] = $this->paginate($ids, $page);
+        $videos = $this->videos->byIds($pageIds);
 
-        return response()->json(['videos' => array_map(static fn (string $id): array => $library[$id], $pageIds), ...$meta]);
+        return response()->json(['videos' => array_values(array_filter(array_map(static fn (string $id): ?array => $videos[$id] ?? null, $pageIds))), ...$meta]);
     }
 
     /**

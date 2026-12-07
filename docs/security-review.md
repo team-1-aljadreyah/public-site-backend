@@ -121,6 +121,49 @@ hardening notes (tests: `tests/Feature/AuditRun2Test.php` and the "run 2" block 
 - **Schema check**: `site:check-cms-schema --require-v3` is part of every deploy (README) and runs hourly
   from the scheduler (logs an error on failure); `CmsTables::missing()` no longer swallows `getViews()` errors.
 
+## Audit run 4 (2026-12-07, deep profile) and fixes
+
+Report: `~/security-audit-skill/public-site-backend/run-4/`. Tests: `tests/Feature/AuditRun4Test.php`
+(each one fails on the code before the fix).
+
+Confirmed findings, all fixed:
+
+- **Captions loaded without bound (medium).** `/public/videos` built the whole library (up to 2000
+  videos, captions and transcripts included) before paging; content lists loaded every caption of
+  every linked video. 8 heavily captioned videos ran out of PHP's default 128M and would stop every
+  site build. Now `/public/videos` pages on ids first (`VideoRepository::libraryIds`) and loads only
+  that page; captions are cut in SQL and fetched in chunks, with a budget per request
+  (`MAX_CAPTION_BYTES_PER_REQUEST`, `MAX_CUES_PER_REQUEST`; later tracks are null and a warning is
+  logged); `Vtt::MAX_BYTES` is 256 KiB (the CMS cap is 200 KB) and the cut never splits a letter.
+- **Repeated rich-text marks (low).** One text node with thousands of duplicate bold marks took about
+  95 s to render. `Safe::marks` keeps one mark of each type and reads at most 32.
+- **Look-alike letters in URL hosts (low).** `[a-z]` under `/iu` matched the Kelvin sign and the long
+  s, which browsers turn into "k" and "s" (YouTube hosts got through). Hosts must now be ASCII, checked
+  byte by byte.
+- **Rebuild never sent while edits keep coming (low).** `max_wait_seconds` is now a hard bound in
+  `RebuildWatcher`, also when the content changed since the last tick.
+
+Leads (needs validation) with a fix in our code:
+
+- **JSON bodies decoded before every limit.** Laravel decodes a JSON body when it builds the request,
+  before any middleware (about 16x the body size in memory). `public/index.php` now refuses a JSON
+  body over 64 KiB first (`App\Http\Support\EarlyBodyGuard`), reading at most that much.
+- **PDF check: wrong dictionary for a stream.** A fake "N G obj <<" in a string or comment, or `/F`
+  without `/Filter`, made the check skip a compressed stream. The dictionary is now read only after
+  the previous object, must hold exactly one object header, and `/F` is refused on every stream.
+- **Rate limiter held workers.** A client already over its limit is refused without waiting for the
+  lock; lock retries are 5-25 ms (jittered) instead of a fixed 250 ms, for at most 2 s.
+- **Cache lock folders never pruned.** `site:prune-cache` now also cleans `cache.stores.file.lock_path`.
+
+Leads left open (they depend on facts outside this repo; see the run-4 NEEDS-VALIDATION.md):
+
+- **Rate-limit files per IPv6 /64:** inode headroom on the host. A store with eviction (APCu/Redis)
+  would remove it.
+- **One oversized CMS JSON value:** stops the watcher's sitemap build, and with it every rebuild.
+  Depends on whether the CMS stores such a value and on the CLI memory limit.
+- **Newsletter subscribe timing:** may show whether an address is already confirmed. It depends on
+  CMS SMTP latency; the fix belongs in the CMS (answer before sending mail).
+
 ## Left for others
 
 **DevOps** (README "DevOps checklist"): confirm MySQL 8.0 in production; create the user from

@@ -95,8 +95,10 @@ final class RebuildWatcher
                     'lastChange' => $t,
                 ];
                 $state->save();
-
-                return self::WAITING;
+                // max_wait is a hard bound: a change before every tick must not postpone the build forever.
+                if ($t - $state->pending['firstSeen'] < (int) config('site.deploy.max_wait_seconds', 600)) {
+                    return self::WAITING;
+                }
             }
 
             $quietFor = $t - $state->pending['lastChange'];

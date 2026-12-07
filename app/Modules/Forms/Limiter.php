@@ -22,11 +22,16 @@ final class Limiter
     public const KEY_MIN_LENGTH = 32;
 
     /** Seconds to wait for the lock before giving up with 503 (a stuck lock must not open the gate). */
-    private const LOCK_WAIT = 5;
+    private const LOCK_WAIT = 2;
 
     /** Counts one attempt, or throws 429 (with Retry-After) when $max is already reached. */
     public static function hit(string $key, int $max, int $seconds): void
     {
+        // Already over the limit: refuse without waiting for the lock (a refusal needs no atomicity;
+        // the locked re-check below still stops the count from going over).
+        if (RateLimiter::tooManyAttempts($key, $max)) {
+            throw self::tooMany(max(1, RateLimiter::availableIn($key)));
+        }
         $retry = self::locked($key, static function () use ($key, $max, $seconds): ?int {
             if (RateLimiter::tooManyAttempts($key, $max)) {
                 return max(1, RateLimiter::availableIn($key));
@@ -83,7 +88,11 @@ final class Limiter
     private static function locked(string $key, callable $callback): mixed
     {
         try {
-            return Cache::lock('limiter-lock:'.sha1($key), 10)->block(self::LOCK_WAIT, $callback);
+            // Short, jittered retries (Laravel's default is a fixed 250 ms): a burst from one client
+            // must not hold PHP workers asleep.
+            return Cache::lock('limiter-lock:'.sha1($key), 10)
+                ->betweenBlockedAttemptsSleepFor(random_int(5, 25))
+                ->block(self::LOCK_WAIT, $callback);
         } catch (LockTimeoutException) {
             throw new ApiException(503, 'Busy. Please try again in a moment.', 'UNAVAILABLE', headers: ['Retry-After' => '5']);
         }

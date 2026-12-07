@@ -15,12 +15,14 @@ final class Vtt
     /** At most this many cues per caption file, and only this many bytes read (bounded work per video). */
     public const MAX_CUES = 5000;
 
-    public const MAX_BYTES = 1024 * 1024;
+    /** A little above the CMS upload cap (cms.media.max_vtt_kb, 200 KB). */
+    public const MAX_BYTES = 256 * 1024;
 
     /** @return list<array{from: float, to: float, text: string}> */
     public static function cues(string $raw): array
     {
-        $raw = substr($raw, 0, self::MAX_BYTES);
+        // Cut on a character boundary (a cut Arabic letter would be invalid UTF-8 in the JSON answer).
+        $raw = mb_strcut($raw, 0, self::MAX_BYTES, 'UTF-8');
         $raw = str_starts_with($raw, "\xEF\xBB\xBF") ? substr($raw, 3) : $raw;
         $lines = explode("\n", str_replace(["\r\n", "\r"], "\n", $raw));
         if (! preg_match('/^WEBVTT/', $lines[0] ?? '')) {
