@@ -164,8 +164,7 @@ it('builds a canonical robots.txt and supports staging disallow mode', function 
     expect($txt)->toContain('User-agent: *')
         ->toContain('Allow: /')
         ->toContain('Disallow: /*/search')
-        ->toContain('Disallow: /*/newsletter/confirm')
-        ->toContain('Disallow: /*/newsletter/unsubscribe')
+        ->not->toContain('newsletter')
         ->toContain('Disallow: /api/')
         ->toContain('Disallow: /cdn-cgi/')
         ->toContain('Sitemap: https://mp.ama8.uk/sitemap.xml');

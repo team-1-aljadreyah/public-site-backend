@@ -12,7 +12,7 @@ info:
     every other string is plain text. Image and file URLs are public https URLs, never the CMS's
     logged-in download path. Lists are paged, 200 per page.
 
-    **Forms** (`POST /public/contact-messages`, `/public/petitions`, `/public/newsletter/...`) are called
+    **Forms** (`POST /public/contact-messages`, `/public/petitions`) are called
     from visitors' browsers: no build token; CORS for the site's origins only, no cookies; Cloudflare
     Turnstile; per-IP limits. Submissions are forwarded to the CMS, which keeps them; this API stores
     nothing. Until the CMS intake is connected they answer `503 NOT_AVAILABLE`.
@@ -278,7 +278,7 @@ components:
       oneOf: [{ type: boolean, const: true }, { type: string, enum: ['true', '1', 'on'] }]
     Turnstile:
       type: string
-      description: The Cloudflare Turnstile token (widget action "contact", "petition" or "newsletter"). Required only while the backend has Turnstile switched on (FORMS_TURNSTILE_ENABLED); when off it is ignored.
+      description: The Cloudflare Turnstile token (widget action "contact" or "petition"). Required only while the backend has Turnstile switched on (FORMS_TURNSTILE_ENABLED); when off it is ignored.
 paths:
   /health:
     get:
@@ -510,61 +510,6 @@ paths:
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
         '409': { $ref: '#/components/responses/InProgress' }
-        '429': { $ref: '#/components/responses/RateLimited' }
-        '502': { $ref: '#/components/responses/IntakeFailed' }
-        '503': { $ref: '#/components/responses/NotAvailable' }
-  /public/newsletter/subscribe:
-    post:
-      summary: Subscribe (double opt-in; the CMS e-mails a confirmation link). 202 whatever the address's state (also duplicate or limited); 502 only when the CMS fails.
-      security: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              required: [email]
-              properties:
-                email: { type: string, maxLength: 191, format: email }
-                lang: { $ref: '#/components/schemas/Lang' }
-                turnstile: { $ref: '#/components/schemas/Turnstile' }
-      responses:
-        '202': { description: Pending confirmation, content: { application/json: { schema: { type: object, properties: { status: { const: pending } } } } } }
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '422': { $ref: '#/components/responses/Validation' }
-        '429': { $ref: '#/components/responses/RateLimited' }
-        '502': { $ref: '#/components/responses/IntakeFailed' }
-        '503': { $ref: '#/components/responses/NotAvailable' }
-  /public/newsletter/confirm:
-    post:
-      summary: Confirm a subscription with the token from the CMS's e-mail link (the site's page posts it)
-      security: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { type: object, additionalProperties: false, required: [token], properties: { token: { type: string, pattern: '^[A-Za-z0-9_-]{16,256}$' } } }
-      responses:
-        '200': { description: Confirmed, content: { application/json: { schema: { type: object, properties: { status: { const: confirmed } } } } } }
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '422': { $ref: '#/components/responses/Validation' }
-        '429': { $ref: '#/components/responses/RateLimited' }
-        '502': { $ref: '#/components/responses/IntakeFailed' }
-        '503': { $ref: '#/components/responses/NotAvailable' }
-  /public/newsletter/unsubscribe:
-    post:
-      summary: Unsubscribe with the token from the CMS's e-mail link
-      security: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { type: object, additionalProperties: false, required: [token], properties: { token: { type: string, pattern: '^[A-Za-z0-9_-]{16,256}$' } } }
-      responses:
-        '200': { description: Unsubscribed, content: { application/json: { schema: { type: object, properties: { status: { const: unsubscribed } } } } } }
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '422': { $ref: '#/components/responses/Validation' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '502': { $ref: '#/components/responses/IntakeFailed' }
         '503': { $ref: '#/components/responses/NotAvailable' }

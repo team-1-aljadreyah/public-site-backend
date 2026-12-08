@@ -16,7 +16,7 @@ yet; the field is there, empty, and fills in once the CMS stores it.
 
 - **Read at build time.** The Cloudflare Pages build calls the read endpoints (§3) and writes the pages.
   No visitor's browser ever calls a read endpoint.
-- **Only the forms** (contact, petitions, newsletter) are called from the browser (§5). They forward
+- **Only the forms** (contact, petitions) are called from the browser (§5). They forward
   each submission to the CMS, which keeps it; this API stores nothing. Until the CMS's intake is
   connected they answer `503 NOT_AVAILABLE` ("Not available yet."); the site should then show the
   form as unavailable.
@@ -187,7 +187,7 @@ All under `https://<api-host>/api/v1`. Read endpoints need `X-Build-Token`.
 | `GET /public/albums`, `GET /public/downloads` | photo albums and the downloads center (files in this repo, not in the CMS) |
 | `GET /public/sitemap.xml`, `GET /public/robots.txt` | canonical multilingual XML sitemap (`application/xml`) and `robots.txt` (`text/plain`), built completely on the backend so Cloudflare Pages only clones them verbatim |
 | `GET /health` | `{ "ok": true }`, or `503 { "ok": false }`. No token. |
-| `POST /public/contact-messages`, `/public/petitions`, `/public/newsletter/subscribe`, `/confirm`, `/unsubscribe` | the forms (§5). No token; CORS. |
+| `POST /public/contact-messages`, `/public/petitions` | the forms (§5). No token; CORS. |
 
 Search needs no endpoint (built from `/public/content`).
 
@@ -303,14 +303,15 @@ type Menus = { menus: { main: MenuItem[]; footer: MenuItem[]; social: MenuItem[]
 ### 3.5 `GET /public/homepage` → `{ blocks: Block[] }`
 
 The live homepage in the CMS's order (CMS C97: `hero, quickCards, ticker, announcements, latestNews,
-documents, citizenBand, newsletter`). A disabled block or one outside its dates is left out.
+documents, citizenBand, newsletter`). A disabled block or one outside its dates is left out, and the
+`newsletter` block is never sent (2026-12-08: the site has no newsletter any more).
 
 ```ts
 type Block =
   | { id: string; kind: "hero"; title: L; welcome: L | null; slides: { slug: string; art: string | null; image: Image | null }[] }
   | { id: string; kind: "ticker" | "announcements" | "latestNews" | "documents" | "highlights"; title: L; items: Record<Lang, string[]> }
   | { id: string; kind: "quickCards" | "quickLinks"; title: L; links: ({ id: string; label: L; text: L } & Target)[] }
-  | { id: string; kind: "citizenBand" | "newsletter"; title: L };
+  | { id: string; kind: "citizenBand"; title: L };
 ```
 
 - `items` are **per language** (CMS C32/C33): the picked items public in that language, in order, then
@@ -318,7 +319,7 @@ type Block =
   sub-categories), at most the block's count; content slugs.
 - A block shows in a language only with a title in it (`title[lang]` not `null`; Arabic not `""`).
 - The hero's slide 1 is `title` + `welcome`; slides 2–3 are the two newest news, chosen by the site
-  (`slides` is v1 only and `[]` on v2). The newsletter block posts to `/public/newsletter/subscribe` (§5).
+  (`slides` is v1 only and `[]` on v2).
 
 ### 3.6 `GET /public/people` → `{ people: Person[] }`
 
@@ -402,9 +403,6 @@ Details: [forms-design.md](forms-design.md); the CMS side: [intake-contract.md](
 
 Contact and petitions: if the CMS accepted the form but gave no usable reference, the answer is
 `202 { status: "received", received }` (it is filed: show "received", never "failed", and don't send it again).
-| `POST /public/newsletter/subscribe` | JSON: `email`, `lang?`, `turnstile` | `202 { status: "pending" }`: always once the form is valid, whatever the address's state (also when the CMS says duplicate or too many, and when the per-address limit is reached); only a CMS failure is `502`. The CMS e-mails a confirmation link |
-| `POST /public/newsletter/confirm` | JSON: `token` (from the CMS e-mail's link) | `200 { status: "confirmed" }` |
-| `POST /public/newsletter/unsubscribe` | JSON: `token` | `200 { status: "unsubscribed" }` |
 
 **Values are keys, not labels** (the site shows its own labels):
 
@@ -428,13 +426,12 @@ Contact and petitions: if the CMS accepted the form but gave no usable reference
 | `governorate`, `kind`, `subject` (contact), `lang` | one of the keys above | `required`, `invalid` |
 | `agree` | `true` (multipart `"true"`, `"1"` or `"on"`) | `required` |
 | `files[]` | **at most 5 files, each ≤ 5 MB, ≤ 15 MB together; PDF, JPEG, PNG or WebP** (checked by content, not name). PDFs refused (`badType`) when they have scripts, actions or links (`/JavaScript /JS /Launch /OpenAction /AA /URI /SubmitForm /GoToR /GoToE /ImportData`), embedded files, XFA or rich media, also when written with `#xx` escapes; and when they can't be checked for certain: object streams (`/ObjStm`), encryption, a compressed stream other than Flate (pictures excepted), a stream framed with a bare CR, an indirect or unreadable `/Filter`, `/DecodeParms` (predictors), data in an external file (`/F`), a `/Length` that misses `endstream`, or Flate data that doesn't decode completely. Many PDFs from Word, scanners and PDF optimisers use object streams or predictors and are refused: ask for pictures, or a "print to PDF" copy | `tooMany`, `tooBig`, `badType` |
-| `turnstile` | the Turnstile token; widget `action` must be `contact`, `petition` or `newsletter`. **On by default**; only `FORMS_TURNSTILE_ENABLED=false` switches it off (then ignored if sent). | `required`, `captcha` |
+| `turnstile` | the Turnstile token; widget `action` must be `contact` or `petition`. **On by default**; only `FORMS_TURNSTILE_ENABLED=false` switches it off (then ignored if sent). | `required`, `captcha` |
 | any other field | refused, under one fixed key (field names sent are never echoed) | `_unknown: unknown` |
 
 Other answers: `403` (not from the site's origin), `413` (petition request over 16 MB, others 32 KB),
-`429` with `Retry-After` (limits per IP: petitions 3/hour and 6/day, contact 5/hour, newsletter 5/hour,
-confirm/unsubscribe 10/hour; per phone + IP 2 petitions/day; per e-mail + IP 3 messages/day, one sign-up per 10
-minutes; the per-phone/e-mail ones count only forms the CMS accepted), `409 IN_PROGRESS` (the same
+`429` with `Retry-After` (limits per IP: petitions 3/hour and 6/day, contact 5/hour;
+per phone + IP 2 petitions/day; per e-mail + IP 3 messages/day; the per-phone/e-mail ones count only forms the CMS accepted), `409 IN_PROGRESS` (the same
 `Idempotency-Key` is still being sent; retry after `Retry-After`), `502 INTAKE_FAILED` (the CMS didn't take it; nothing kept, the visitor can retry),
 `503 NOT_AVAILABLE` (not connected yet) or `503 UNAVAILABLE` (Turnstile unreachable). Name the multipart
 file field `files[]` (repeated); a field named `files` keeps only the last file.
@@ -512,10 +509,9 @@ a new key when the visitor changes the form). Optional; a malformed key is `422 
   `menus` moved out of settings to `/public/menus`; `/public/videos` lists only videos attached to no item (of any status).
 - **Forms**: send keys, not Arabic labels, for `governorate`, `kind` and the contact `subject` (§5;
   today `petition-form.tsx:85,93` and `contact-form.tsx:83` send the labels). Name the file input
-  `files[]`. Add the Turnstile widget with `action` = `contact` / `petition` / `newsletter`. Show each
+  `files[]`. Add the Turnstile widget with `action` = `contact` / `petition`. Show each
   `errors[field]` under its field; show the `reference` after a `201`. On `503 NOT_AVAILABLE` show
-  "not available yet". The newsletter's confirm and unsubscribe pages read `?token=` from the CMS's
-  e-mail link and `POST` it.
+  "not available yet".
 - **Rich text**: `body` is clean HTML from this API (§2.1); every other string is plain text.
 - **Redirects**: whatever writes `public/_redirects` must refuse `//…` and `/\…`.
 - **SEO (`sitemap.xml` & `robots.txt`)**: built completely on this backend (`SeoFilesBuilder`, also saved via `php artisan site:build-seo` and `site:watch-changes`). Do **not** generate `sitemap.xml` or `robots.txt` in Next.js — during the Cloudflare Pages build (when `NEXT_PUBLIC_USE_MOCK=false`), copy them verbatim into `out/` (e.g., alongside `write-redirects.mjs`):

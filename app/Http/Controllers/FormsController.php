@@ -31,7 +31,7 @@ final class FormsController extends Controller
 
     public function contact(Request $request): JsonResponse
     {
-        $this->available(true);
+        $this->available();
         $this->guard->check($request, 'contact', FormGuard::MAX_JSON_BYTES);
         [$fields, $errors] = FormRules::contact($request);
         $key = Idempotency::key($request);
@@ -45,7 +45,7 @@ final class FormsController extends Controller
 
     public function petition(Request $request): JsonResponse
     {
-        $this->available(true);
+        $this->available();
         $this->guard->check($request, 'petition', FormGuard::MAX_PETITION_BYTES);
         [$fields, $errors] = FormRules::petition($request);
         $key = Idempotency::key($request);
@@ -59,66 +59,11 @@ final class FormsController extends Controller
         )));
     }
 
-    /**
-     * Double opt-in: the CMS sends the confirmation e-mail. Always 202 "pending" once the form is
-     * valid and the CMS answered below 500 (also its 422 duplicate and 429), so nobody can learn
-     * whether an address is subscribed. Only a CMS failure (5xx, unreachable) is 502.
-     */
-    /** Confirmation e-mails to one address, from any client: [max, seconds]. */
-    public const ADDRESS_LIMITS = [[1, 600], [3, 86400]];
-
-    public function subscribe(Request $request): JsonResponse
-    {
-        $this->available(true);
-        $this->guard->check($request, 'newsletter', FormGuard::MAX_JSON_BYTES);
-        [$fields, $errors] = FormRules::subscribe($request);
-        $this->human($request, 'newsletter', $errors);
-        try {
-            // Per address and client, and per address alone (from any number of IPs): one confirmation
-            // e-mail per 10 minutes and 3 a day, also while Turnstile is off. The address's owner already
-            // has a valid link from the last one, so refusing more loses nothing.
-            $this->guard->withValueLimit($request, 'newsletter-email', $fields['email'], 1, 600,
-                fn (): array => $this->guard->withGlobalValueLimit('newsletter-address', $fields['email'], self::ADDRESS_LIMITS,
-                    fn (): array => $this->intake->send('newsletter', ['action' => 'subscribe', ...$fields], quiet: true)));
-        } catch (ApiException $e) {
-            // Our own per-address limit says the same as success: the address was already asked recently.
-            if ($e->status !== 429) {
-                throw $e;
-            }
-        }
-
-        return response()->json(['status' => 'pending'], 202);
-    }
-
-    /** From the CMS e-mail's link (the site's page posts the token here). No Turnstile: the token is the proof. */
-    public function confirm(Request $request): JsonResponse
-    {
-        return $this->link($request, 'confirm', 'confirmed');
-    }
-
-    public function unsubscribe(Request $request): JsonResponse
-    {
-        return $this->link($request, 'unsubscribe', 'unsubscribed');
-    }
-
-    private function link(Request $request, string $action, string $status): JsonResponse
-    {
-        $this->available(false);
-        $this->guard->check($request, 'newsletter-link', FormGuard::MAX_JSON_BYTES);
-        [$fields, $errors] = FormRules::token($request);
-        if ($errors !== []) {
-            throw ApiException::validation('Validation failed.', $errors);
-        }
-        $this->intake->send('newsletter', ['action' => $action, 'token' => $fields['token']]);
-
-        return response()->json(['status' => $status]);
-    }
-
-    /** 503 until the CMS intake (and, for forms people fill in, the limiter key and Turnstile) is configured. */
-    private function available(bool $turnstile): void
+    /** 503 until the CMS intake, the limiter key and Turnstile (when on) are configured. */
+    private function available(): void
     {
         if (! Intake::configured() || FormGuard::origins() === []
-            || ($turnstile && (Limiter::secret() === null || (Turnstile::enabled() && Turnstile::secret() === null)))) {
+            || Limiter::secret() === null || (Turnstile::enabled() && Turnstile::secret() === null)) {
             throw Intake::notAvailable();
         }
     }

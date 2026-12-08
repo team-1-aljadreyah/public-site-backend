@@ -211,3 +211,20 @@ hand-over message.
 - Behaviour behind a reverse proxy (all clients would share one rate-limit bucket; see checklist).
 - The frontend's future API client (doesn't exist yet): token handling at build time and how
   `_redirects` gets written.
+
+## Newsletter removed (2026-12-08)
+
+The public site and the CMS frontend dropped the newsletter, so this API no longer offers it:
+
+- `POST /public/newsletter/subscribe`, `/confirm` and `/unsubscribe` are gone. They are no longer
+  form paths, so they get no CORS, and a POST to them answers `405` like any other read path.
+- Nothing is forwarded to `/internal/intake/newsletter` any more (`Intake::KINDS` is contact and
+  petition only). The quiet "always 202" intake mode, the per-address limit (`withGlobalValueLimit`)
+  and the newsletter Turnstile action went with it.
+- The homepage never sends a `newsletter` block, even an enabled one, so the site can't show a
+  sign-up box with nowhere to post.
+- `robots.txt` no longer lists the newsletter pages, and `/newsletter` is no longer a reserved path
+  for CMS redirects.
+
+The N1 finding (repeated confirmation e-mails) no longer applies: no confirmation e-mail can be
+triggered through this API.

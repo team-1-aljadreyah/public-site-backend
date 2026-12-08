@@ -68,34 +68,6 @@ final class FormRules
         return [$out, $errors];
     }
 
-    /** @return array{0: array<string, mixed>, 1: array<string, string>} */
-    public static function subscribe(Request $request): array
-    {
-        $in = $request->all();
-        $errors = self::unknown($in, ['email', 'lang', 'turnstile']);
-        $lang = $in['lang'] ?? 'ar';
-        if (! is_string($lang) || ! in_array($lang, self::LANGS, true)) {
-            $errors['lang'] = 'invalid';
-        }
-
-        return [['email' => self::email($in['email'] ?? null, $errors), 'lang' => is_string($lang) ? $lang : 'ar'], $errors];
-    }
-
-    /** confirm / unsubscribe: the token from the CMS's e-mail link. */
-    public static function token(Request $request): array
-    {
-        $in = $request->all();
-        $errors = self::unknown($in, ['token']);
-        $token = $in['token'] ?? null;
-        if (self::blank($token)) {
-            $errors['token'] = 'required';
-        } elseif (! is_string($token) || ! preg_match('/^[A-Za-z0-9_-]{16,256}$/', $token)) {
-            $errors['token'] = 'invalid';
-        }
-
-        return [['token' => is_string($token) ? $token : ''], $errors];
-    }
-
     /** The Turnstile token (checked with Cloudflare afterwards). */
     public static function turnstile(Request $request, array &$errors): ?string
     {

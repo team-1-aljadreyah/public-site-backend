@@ -21,7 +21,7 @@ use Illuminate\Support\Facades\Log;
  */
 final class Intake
 {
-    public const KINDS = ['petition', 'contact', 'newsletter'];
+    public const KINDS = ['petition', 'contact'];
 
     public const KEY_MIN_LENGTH = 32;
 
@@ -56,11 +56,9 @@ final class Intake
      * @param  array<string, mixed>  $fields
      * @param  list<array{file: UploadedFile, name: string, mime: string, size: int}>  $files
      * @param  ?string  $idempotencyKey  the site's Idempotency-Key, passed on inside the signed payload
-     * @param  bool  $quiet  any CMS answer below 500 counts as done (newsletter sign-up: the visitor
-     *                       must not learn whether an address is already subscribed or limited)
-     * @return array<string, mixed> the CMS's JSON answer (2xx; [] for a quiet non-2xx answer)
+     * @return array<string, mixed> the CMS's JSON answer (2xx)
      */
-    public function send(string $kind, array $fields, array $files = [], ?string $idempotencyKey = null, bool $quiet = false): array
+    public function send(string $kind, array $fields, array $files = [], ?string $idempotencyKey = null): array
     {
         $base = self::baseUrl();
         $key = self::key();
@@ -109,27 +107,17 @@ final class Intake
             throw self::failed($kind, 0);
         }
 
-        return $this->answer($kind, $response, $quiet);
+        return $this->answer($kind, $response);
     }
 
     /** @return array<string, mixed> */
-    private function answer(string $kind, Response $response, bool $quiet): array
+    private function answer(string $kind, Response $response): array
     {
         $status = $response->status();
         if ($status >= 200 && $status < 300) {
             $json = $response->json();
 
             return is_array($json) ? $json : [];
-        }
-        if ($quiet && $status < 500) {
-            // The visitor still gets 202, but someone must see it: a 401/403 means the CMS rejected
-            // our signature (a rotated key, clock skew) and real sign-ups are being lost.
-            Log::warning('Form intake answered without success (the visitor was told "pending").', [
-                'kind' => $kind, 'status' => $status,
-                ...(in_array($status, [401, 403], true) ? ['hint' => 'signature or intake key rejected'] : []),
-            ]);
-
-            return [];
         }
         if ($status === 422) {
             // Pass on only field => code pairs we know; never the CMS's messages.

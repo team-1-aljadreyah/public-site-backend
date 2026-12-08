@@ -45,8 +45,6 @@ final class SeoFilesBuilder
     private const ROBOTS_DISALLOW_PATHS = [
         '/_next/',
         '/*/search',
-        '/*/newsletter/confirm',
-        '/*/newsletter/unsubscribe',
         '/api/',
         '/cdn-cgi/',
     ];

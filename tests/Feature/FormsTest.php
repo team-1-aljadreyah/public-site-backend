@@ -106,7 +106,7 @@ function assertSigned(ClientRequest $request, string $payload): void
 it('answers 503 "not available yet" until the CMS intake is configured', function (string $what) {
     config([$what => '']);
 
-    foreach (['contact-messages', 'newsletter/subscribe'] as $path) {
+    foreach (['contact-messages'] as $path) {
         postForm($this, $path, contactBody())->assertStatus(503)->assertJson(['code' => 'NOT_AVAILABLE', 'message' => 'Not available yet.']);
     }
     postPetition($this, petitionBody())->assertStatus(503);
@@ -247,7 +247,7 @@ it('refuses a failed, foreign or wrong-action Turnstile token', function (bool $
 })->with([
     'failed' => [false, 'mp.ama8.uk', 'contact'],
     'other site' => [true, 'evil.example', 'contact'],
-    'token made for another form' => [true, 'mp.ama8.uk', 'newsletter'],
+    'token made for another form' => [true, 'mp.ama8.uk', 'petition'],
 ]);
 
 it('fails closed when Turnstile cannot be reached', function () {
@@ -360,46 +360,6 @@ it('limits petitions per IP: 3 an hour', function () {
     postPetition($this, petitionBody(['phone' => '07901234567']))->assertStatus(429)->assertJson(['code' => 'RATE_LIMITED']);
 });
 
-it('limits sign-ups per e-mail address, without telling the visitor (same 202, nothing forwarded)', function () {
-    fakeForms(['status' => 'pending'], 202);
-    $this->turnstileAction = 'newsletter';
-
-    postForm($this, 'newsletter/subscribe', ['email' => 'a@example.com', 'turnstile' => 'ok-token'])->assertStatus(202)->assertExactJson(['status' => 'pending']);
-    postForm($this, 'newsletter/subscribe', ['email' => 'A@example.com', 'turnstile' => 'ok-token'])->assertStatus(202)->assertExactJson(['status' => 'pending']);
-
-    Http::assertSentCount(3); // Turnstile twice, the CMS once
-});
-
-// ---------------------------------------------------------------- newsletter
-
-it('subscribes with double opt-in: the same answer whatever the address\'s state', function () {
-    fakeForms(['status' => 'already-subscribed', 'id' => 'sub_1'], 202);
-    $this->turnstileAction = 'newsletter';
-
-    postForm($this, 'newsletter/subscribe', ['email' => 'a@example.com', 'lang' => 'en', 'turnstile' => 'ok-token'])
-        ->assertStatus(202)->assertExactJson(['status' => 'pending']);
-
-    Http::assertSent(fn (ClientRequest $r) => str_ends_with($r->url(), '/internal/intake/newsletter')
-        && json_decode($r->body(), true)['fields'] === ['action' => 'subscribe', 'email' => 'a@example.com', 'lang' => 'en']);
-});
-
-it('forwards confirm and unsubscribe tokens to the CMS (no Turnstile)', function (string $action, string $status) {
-    Http::fake(['*' => Http::response(['ok' => true], 200)]);
-    $token = str_repeat('aB3_-', 8);
-
-    postForm($this, "newsletter/{$action}", ['token' => $token])->assertOk()->assertExactJson(['status' => $status]);
-    postForm($this, "newsletter/{$action}", ['token' => '../../x'])->assertStatus(422)->assertJsonPath('errors.token', 'invalid');
-
-    Http::assertSentCount(1);
-    Http::assertSent(fn (ClientRequest $r) => json_decode($r->body(), true)['fields'] === ['action' => $action, 'token' => $token]);
-})->with([['confirm', 'confirmed'], ['unsubscribe', 'unsubscribed']]);
-
-it('passes on an invalid or expired newsletter token as a field error', function () {
-    Http::fake(['*' => Http::response(['errors' => ['token' => 'invalid']], 422)]);
-
-    postForm($this, 'newsletter/confirm', ['token' => str_repeat('a', 32)])->assertStatus(422)->assertJsonPath('errors.token', 'invalid');
-});
-
 // ---------------------------------------------------------------- nothing kept
 
 it('stores nothing: no database writes, no files kept', function () {
@@ -501,27 +461,6 @@ it('keeps Turnstile on by default, even when the setting is missing from .env', 
     }
     config(['site.forms.turnstile_enabled' => true, 'site.forms.turnstile_secret' => null]);
     postForm($this, 'contact-messages', contactBody())->assertStatus(503);
-});
-
-it('answers newsletter sign-up 202 for every CMS answer below 500, so nobody learns who is subscribed', function (int $status, array $body) {
-    fakeForms($body, $status);
-    $this->turnstileAction = 'newsletter';
-
-    postForm($this, 'newsletter/subscribe', ['email' => 'known@example.com', 'turnstile' => 'ok-token'])
-        ->assertStatus(202)->assertExactJson(['status' => 'pending'])->assertHeaderMissing('Retry-After');
-})->with([
-    'new address' => [202, ['status' => 'pending']],
-    'already subscribed (422 duplicate)' => [422, ['errors' => ['email' => 'duplicate']]],
-    'CMS limit (429)' => [429, []],
-    'other refusal (400)' => [400, []],
-    'not found (404)' => [404, []],
-]);
-
-it('answers newsletter sign-up 502 only when the CMS itself fails', function () {
-    fakeForms(['message' => 'boom'], 500);
-    $this->turnstileAction = 'newsletter';
-
-    postForm($this, 'newsletter/subscribe', ['email' => 'a@example.com', 'turnstile' => 'ok-token'])->assertStatus(502);
 });
 
 it('checks and counts a limit in one locked step: parallel requests never get past it', function () {
@@ -687,17 +626,6 @@ it('remembers a submission the CMS accepted without a usable reference, and neve
     expect(collect(Http::recorded())->filter(fn ($p) => str_contains($p[0]->url(), '/internal/intake/')))->toHaveCount(1);
 });
 
-it('logs a quiet newsletter answer that isn\'t a success, naming a rejected signature', function (int $status, bool $hint) {
-    fakeForms(['message' => 'no'], $status);
-    $this->turnstileAction = 'newsletter';
-    Log::spy();
-
-    postForm($this, 'newsletter/subscribe', ['email' => 'a@example.com', 'turnstile' => 'ok-token'])->assertStatus(202);
-
-    Log::shouldHaveReceived('warning')->withArgs(fn (string $m, array $c = []) => str_contains($m, 'without success')
-        && $c['status'] === $status && ($hint ? $c['hint'] === 'signature or intake key rejected' : ! isset($c['hint'])))->once();
-})->with([[401, true], [403, true], [404, false], [422, false]]);
-
 it('never echoes unknown field names in a 422', function () {
     Http::fake();
 
@@ -786,56 +714,16 @@ it('answers the browser preflight on every form route: Idempotency-Key allowed, 
     foreach (['https://evil.example', 'https://mp.ama8.uk.evil.example', 'http://mp.ama8.uk'] as $other) {
         expect($preflight($other)->headers->get('Access-Control-Allow-Origin'))->toBeIn([null, FORMS_ORIGIN]);
     }
-})->with(['contact-messages', 'petitions', 'newsletter/subscribe', 'newsletter/confirm', 'newsletter/unsubscribe']);
+})->with(['contact-messages', 'petitions']);
 
-it('sends one address at most one confirmation e-mail per 10 minutes and 3 a day, from any number of IPs, with Turnstile off', function () {
-    config(['site.forms.turnstile_enabled' => false]);
-    fakeForms(['status' => 'pending'], 202);
-    $intakeCalls = fn (): int => count(Http::recorded(fn (ClientRequest $r) => str_ends_with($r->url(), '/internal/intake/newsletter')));
-    $round = function (int $ipBase) {
-        foreach (range(1, 10) as $i) { // ten different clients, the same victim address
-            $this->withServerVariables(['REMOTE_ADDR' => '198.51.100.'.($ipBase + $i)]);
-            postForm($this, 'newsletter/subscribe', ['email' => 'Victim@Example.com'])
-                ->assertStatus(202)->assertExactJson(['status' => 'pending']); // never tells the visitor
-        }
-    };
+it('has no newsletter endpoints any more (the site dropped the newsletter)', function (string $action) {
+    Http::fake();
 
-    $round(0);
-    expect($intakeCalls())->toBe(1);
+    postForm($this, "newsletter/{$action}", ['email' => 'a@example.com', 'token' => str_repeat('a', 32)])->assertStatus(405); // not a form path any more: GET/HEAD only
+    $this->call('OPTIONS', "/api/v1/public/newsletter/{$action}", [], [], [], [
+        'HTTP_ORIGIN' => FORMS_ORIGIN, 'HTTP_ACCESS_CONTROL_REQUEST_METHOD' => 'POST',
+    ])->assertHeaderMissing('Access-Control-Allow-Origin');
 
-    $this->travel(11)->minutes();
-    $round(10);
-    $this->travel(11)->minutes();
-    $round(20);
-    expect($intakeCalls())->toBe(3);
-
-    $this->travel(11)->minutes();
-    $round(30);
-    expect($intakeCalls())->toBe(3); // the day's 3 are used
-
-    $this->travel(1)->days();
-    $round(40);
-    expect($intakeCalls())->toBe(4)
-        ->and(Http::recorded(fn (ClientRequest $r) => $r->url() === Turnstile::VERIFY_URL))->toBeEmpty();
-
-    // Per client: one IP can't go through many addresses either (5 an hour).
-    $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.9']);
-    foreach (range(1, 5) as $i) {
-        postForm($this, 'newsletter/subscribe', ['email' => "other{$i}@example.com"])->assertStatus(202);
-    }
-    postForm($this, 'newsletter/subscribe', ['email' => 'other6@example.com'])->assertStatus(429);
-});
-
-it('gives the per-address allowance back when the CMS could not be reached', function () {
-    config(['site.forms.turnstile_enabled' => false]);
-    $answers = [Http::response(['message' => 'down'], 503), Http::response(['status' => 'pending'], 202)];
-    Http::fake(function () use (&$answers) {
-        return array_shift($answers);
-    });
-    postForm($this, 'newsletter/subscribe', ['email' => 'retry@example.com'])->assertStatus(502);
-
-    $this->withServerVariables(['REMOTE_ADDR' => '198.51.100.200']);
-    postForm($this, 'newsletter/subscribe', ['email' => 'retry@example.com'])->assertStatus(202);
-
-    expect(Http::recorded(fn (ClientRequest $r) => str_ends_with($r->url(), '/internal/intake/newsletter')))->toHaveCount(2);
-});
+    Http::assertNothingSent();
+    expect(Intake::KINDS)->toBe(['petition', 'contact']);
+})->with(['subscribe', 'confirm', 'unsubscribe']);

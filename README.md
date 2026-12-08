@@ -4,7 +4,7 @@ The API of the public website (`project-minsiter-`, a static Next.js export on C
 
 - **Read endpoints** (`GET /api/v1/public/…`), called **at build time, from Cloudflare's build
   servers**, with a build token. No browser calls them (no CORS).
-- **Forms** (`POST /api/v1/public/contact-messages`, `petitions`, `newsletter/…`), called from
+- **Forms** (`POST /api/v1/public/contact-messages`, `petitions`), called from
   visitors' browsers (CORS for the site only). Each submission is checked (fields, Turnstile, limits)
   and **forwarded, signed, to the CMS's intake**; this app stores no submission, file or personal
   data, and never writes to the CMS database.
@@ -266,8 +266,7 @@ protected endpoint answers `401` (fails closed). Site-side settings and rules:
 
 Under `/api/v1/public/`, `GET`: `content`, `content/{slug}`, `announcements`, `videos`, `homepage`,
 `menus`, `settings`, `committees`, `programme`, `faq`, `citizen-page`, `info-pages`, `info-pages/{page}`,
-`people`, `albums`, `downloads`. `POST` (forms): `contact-messages`, `petitions`,
-`newsletter/subscribe`, `newsletter/confirm`, `newsletter/unsubscribe`. Plus `GET /api/v1/health`.
+`people`, `albums`, `downloads`. `POST` (forms): `contact-messages`, `petitions`. Plus `GET /api/v1/health`.
 The contract (shapes, rules, slugs): [docs/backend.md](docs/backend.md).
 
 ## Layout

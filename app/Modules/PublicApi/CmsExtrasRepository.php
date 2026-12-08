@@ -115,7 +115,7 @@ final class CmsExtrasRepository
      * First path segments (after an optional /{lang}) that are real pages of the site: a redirect
      * from them would hide the page (the petitions or contact form most of all), so it is dropped.
      */
-    public const RESERVED_PATHS = [...SiteRepository::SECTIONS, 'petitions', 'contact', 'newsletter', 'social',
+    public const RESERVED_PATHS = [...SiteRepository::SECTIONS, 'petitions', 'contact', 'social',
         'citizen-affairs', 'faq', 'media-kit', 'accessibility', 'api', '_next', 'cdn-cgi', 'sitemap.xml', 'robots.txt',
         // Hosting and browser files: Cloudflare Pages' own rule files, well-known URIs, the icon.
         '.well-known', 'favicon.ico', '_headers', '_redirects'];

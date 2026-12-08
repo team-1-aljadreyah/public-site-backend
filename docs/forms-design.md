@@ -1,4 +1,6 @@
-# Forms design (spec section 3): contact, petitions, newsletter
+# Forms design (spec section 3): contact, petitions
+
+(2026-12-08: the newsletter was removed from the site, so its three endpoints are gone from this API.)
 
 **Status: built, forwarding to the CMS (option A, agreed).** The endpoints validate, check Turnstile and
 limits, and forward each submission to the CMS's internal intake ([intake-contract.md](intake-contract.md),
@@ -8,12 +10,12 @@ our draft). Nothing is stored here. Until the intake URL and key are configured,
 
 ## 1. Where submissions go (decided: option A)
 
-The CMS already has the staff side (petition handling, contact messages, newsletter subscribers) but no
+The CMS already has the staff side (petition handling, contact messages) but no
 way for the public to submit. Options, safest first:
 
 | Option | How | Our side holds | Notes |
 |---|---|---|---|
-| **A. CMS intake endpoint (recommended)** | The CMS adds `POST /internal/intake/{petition\|contact\|newsletter}`, reachable only from our server (IP allowlist + a shared HMAC key). We validate, check Turnstile and limits, then forward. | No personal data at rest; only the HMAC key. | The CMS encrypts phones with its own key, keeps files in its private storage, runs its retention jobs. Smallest risk for us. |
+| **A. CMS intake endpoint (recommended)** | The CMS adds `POST /internal/intake/{petition\|contact}`, reachable only from our server (IP allowlist + a shared HMAC key). We validate, check Turnstile and limits, then forward. | No personal data at rest; only the HMAC key. | The CMS encrypts phones with its own key, keeps files in its private storage, runs its retention jobs. Smallest risk for us. |
 | B. Write-only DB user | A second MySQL user with `INSERT` only on the intake tables. | Must encrypt phones the way the CMS reads them, i.e. hold the CMS's `APP_KEY` (which also decrypts every staff 2FA secret). | Not recommended for that reason, unless the CMS switches phone encryption to a public key we encrypt with (sealed box) and only the CMS can decrypt. |
 | C. Our own store | We keep submissions and the CMS reads them from us. | Personal data, files, retention, backups, a second key to protect. | Most work and most risk on the internet-facing app. |
 
@@ -23,12 +25,8 @@ way for the public to submit. Options, safest first:
 |---|---|---|---|
 | `POST /api/v1/public/contact-messages` | JSON | `201 { reference, received }` | `/internal/intake/contact` |
 | `POST /api/v1/public/petitions` | multipart, `files[]` | `201 { reference, received }` | `/internal/intake/petition` (files streamed) |
-| `POST /api/v1/public/newsletter/subscribe` | JSON | `202 { status: "pending" }` always | `/internal/intake/newsletter` `action: subscribe` |
-| `POST /api/v1/public/newsletter/confirm` | JSON `{ token }` | `200 { status: "confirmed" }` | `action: confirm` |
-| `POST /api/v1/public/newsletter/unsubscribe` | JSON `{ token }` | `200 { status: "unsubscribed" }` | `action: unsubscribe` |
 
-The CMS sends the confirmation and newsletter e-mails; their links point to the site's pages, which post
-the token here. No build token on these paths (the browser calls them); their own CORS, Origin check,
+No build token on these paths (the browser calls them); their own CORS, Origin check,
 Turnstile and limits instead.
 
 ## 3. Validation: 422 in the CMS's format
@@ -63,12 +61,11 @@ Unknown fields are refused (`422`). The whole request is capped (petition 16 MB,
   now by the project owner, so the limits below and the Origin check are the only spam protection),
   checked on the server for every submission (`siteverify` with the secret from
   `.env`, never in the site). Accept only `success`, the expected `hostname` (the site's domain) and
-  `action` (`contact` / `petition` / `newsletter`); Cloudflare refuses a token used twice. If Turnstile
-  can't be reached, refuse (fail closed) with `503`. Confirm/unsubscribe need no Turnstile: the e-mailed
-  token is the proof.
+  `action` (`contact` / `petition`); Cloudflare refuses a token used twice. If Turnstile
+  can't be reached, refuse (fail closed) with `503`.
 - **Limits** (per IP; IPv6 per /64), on top of the general limit:
-  petitions 3/hour and 6/day; contact 5/hour; newsletter 5/hour; confirm/unsubscribe 10/hour. Also per
-  normalised phone: 2 petitions/day; per e-mail: 3 contact messages/day, 1 newsletter mail per 10 minutes
+  petitions 3/hour and 6/day; contact 5/hour. Also per
+  normalised phone: 2 petitions/day; per e-mail: 3 contact messages/day
   (phones and e-mails only as keyed hashes in the limiter). Over the limit: `429` with `Retry-After`.
 - **CORS**: only the site's own `https://` domains (exact list in `.env`), methods `POST, OPTIONS`, headers
   `Content-Type`, no credentials, no cookies. The origin is checked on the server too (not only by the browser).
@@ -97,9 +94,5 @@ way to look a submission up without the phone or e-mail it belongs to.
 - **Nothing personal in logs**: request bodies, names, phones, e-mails, file names and Turnstile tokens are
   never logged; errors log only the field names that failed.
 - **Retention** (the CMS's rules): petitions deleted 1 year after they are closed, with their files; contact
-  messages 1 year after they are archived; newsletter sign-ups not confirmed within 48 hours deleted;
-  unsubscribed addresses erased. Anonymous counts may be kept.
-- **Newsletter double opt-in**: a random 32-byte token, stored only as a hash, valid 48 hours; confirmation
-  and unsubscribe links are single-purpose and expire; the answer is the same whether the address is new,
-  pending or subscribed.
+  messages 1 year after they are archived. Anonymous counts may be kept.
 - The forms send the CMS only what the form asked; never the IP address in clear (masked, as the CMS's audit does).

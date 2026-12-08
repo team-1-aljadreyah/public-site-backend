@@ -53,7 +53,7 @@ return [
         // Own secret for the limiter's keyed hashes of phones/e-mails and for Idempotency-Key
         // (never APP_KEY, never another secret). At least 32 characters; unset = forms answer 503.
         'limiter_key' => env('FORMS_LIMITER_KEY'),
-        // Cloudflare Turnstile on contact, petitions and newsletter sign-up. On by default (also when
+        // Cloudflare Turnstile on contact and petitions. On by default (also when
         // the variable is missing or misspelt); only FORMS_TURNSTILE_ENABLED=false switches it off.
         'turnstile_enabled' => env('FORMS_TURNSTILE_ENABLED', true) !== false,
         'turnstile_secret' => env('TURNSTILE_SECRET_KEY'),

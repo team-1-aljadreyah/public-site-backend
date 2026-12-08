@@ -46,9 +46,6 @@ Route::prefix('public')->group(function (): void {
     // (config/cors.php), Turnstile, per-IP limits; forwarded to the CMS intake, nothing stored here.
     Route::post('/contact-messages', [F::class, 'contact']);
     Route::post('/petitions', [F::class, 'petition']);
-    Route::post('/newsletter/subscribe', [F::class, 'subscribe']);
-    Route::post('/newsletter/confirm', [F::class, 'confirm']);
-    Route::post('/newsletter/unsubscribe', [F::class, 'unsubscribe']);
 });
 
 // Unknown paths: 404 for the build, 401 for everyone else (so the route list can't be mapped).

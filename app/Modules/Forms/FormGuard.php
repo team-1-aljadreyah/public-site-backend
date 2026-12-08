@@ -19,9 +19,6 @@ final class FormGuard
     public const PATHS = [
         'api/v1/public/contact-messages',
         'api/v1/public/petitions',
-        'api/v1/public/newsletter/subscribe',
-        'api/v1/public/newsletter/confirm',
-        'api/v1/public/newsletter/unsubscribe',
     ];
 
     /** Bytes per request: petitions carry files; the rest are small JSON. */
@@ -33,8 +30,6 @@ final class FormGuard
     public const IP_LIMITS = [
         'petition' => [[3, 3600], [6, 86400]],
         'contact' => [[5, 3600]],
-        'newsletter' => [[5, 3600]],
-        'newsletter-link' => [[10, 3600]],
     ];
 
     public static function isFormPath(Request $request): bool
@@ -94,36 +89,6 @@ final class FormGuard
      * @param  callable(): T  $send
      * @return T
      */
-    /**
-     * Like withValueLimit(), for one value whatever the client (no IP in the key), with several
-     * windows: e.g. one address can't be sent confirmation e-mails over and over from many IPs.
-     *
-     * @template T
-     *
-     * @param  list<array{0: int, 1: int}>  $limits  [max, seconds] pairs
-     * @param  callable(): T  $send
-     * @return T
-     */
-    public function withGlobalValueLimit(string $name, string $value, array $limits, callable $send): mixed
-    {
-        $keys = [];
-        try {
-            foreach ($limits as $i => [$max, $seconds]) {
-                $key = "form:{$name}:{$i}:".Limiter::digest($value);
-                Limiter::hit($key, $max, $seconds);
-                $keys[$key] = $seconds;
-            }
-
-            return $send();
-        } catch (\Throwable $e) {
-            foreach ($keys as $key => $seconds) {
-                Limiter::refund($key, $seconds);
-            }
-
-            throw $e;
-        }
-    }
-
     public function withValueLimit(Request $request, string $name, string $value, int $max, int $seconds, callable $send): mixed
     {
         $key = "form:{$name}:".Limiter::digest($value."\n".GuardRequests::clientKey((string) $request->ip()));

@@ -20,7 +20,8 @@ use Carbon\CarbonInterface;
  *   of the block's source types (and category, with its sub-categories); at most the block's count.
  *   No duplicates. A block with an empty title in a language isn't shown in it (title[lang] null).
  * - hero: its welcome text (v2, config_json) and its slides whose content is visible (v1).
- * - quickCards/quickLinks: links with resolved targets. citizenBand/newsletter: title only.
+ * - quickCards/quickLinks: links with resolved targets. citizenBand: title only.
+ * - newsletter: never shown (the site has no newsletter sign-up any more).
  */
 final class HomepageResolver
 {
@@ -58,7 +59,7 @@ final class HomepageResolver
 
         $out = [];
         foreach ($blocks as $b) {
-            if (! (bool) $b->enabled || ! V::blockWindowOpen($b->start_date, $b->end_date, $now)) {
+            if ($b->kind === 'newsletter' || ! (bool) $b->enabled || ! V::blockWindowOpen($b->start_date, $b->end_date, $now)) {
                 continue;
             }
             $block = ['id' => $b->block_uid, 'kind' => $b->kind, 'title' => Text::fromColumns($b, 'title')];

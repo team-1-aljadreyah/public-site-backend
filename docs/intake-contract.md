@@ -13,8 +13,9 @@ submission** to the CMS. It keeps nothing: no database rows, no files, no logs w
 ```
 POST {FORMS_INTAKE_URL}/internal/intake/contact      JSON
 POST {FORMS_INTAKE_URL}/internal/intake/petition     multipart/form-data
-POST {FORMS_INTAKE_URL}/internal/intake/newsletter   JSON
 ```
+
+(2026-12-08: `newsletter` is no longer sent; the site dropped the newsletter. The CMS may remove that kind.)
 
 Reachable **only from public-site-backend's server IP** (allowlist in the web server or the app), over
 HTTPS. Not listed in the public Swagger. No cookies, no session, no CORS.
@@ -35,7 +36,7 @@ canonical = "v1\n" + timestamp + "\n" + nonce + "\nPOST\n" + path + "\n" + hex(S
 ```
 
 - `path` is the request path, e.g. `/internal/intake/petition` (no host, no query).
-- `payload` is the exact bytes of the JSON body (contact, newsletter), or of the multipart part named
+- `payload` is the exact bytes of the JSON body (contact), or of the multipart part named
   `payload` (petition).
 
 **The CMS must:**
@@ -51,7 +52,7 @@ Reference implementation of our side: `app/Modules/Forms/Intake.php` (`Intake::s
 
 ```json
 {
-  "kind": "contact | petition | newsletter",
+  "kind": "contact | petition",
   "submittedAt": "2026-12-03T09:00:00Z",
   "fields": { … },
   "files": [ … ],           // petition only, when there are files
@@ -66,7 +67,6 @@ docs/backend.md §5. Phones are normalised to `07XXXXXXXXX`; e-mails are lowerca
 |---|---|
 | `contact` | `name`, `email`, `phone` (or `null`), `subject` (`general\|media\|suggestion\|complaint`), `message` |
 | `petition` | `name`, `phone`, `governorate` (key), `kind` (`request\|appeal\|complaint\|suggestion`), `subject`, `text` |
-| `newsletter` | `action: "subscribe"` + `email`, `lang`; or `action: "confirm" \| "unsubscribe"` + `token` |
 
 The visitor's IP address is **not** sent (data minimisation); abuse limits are applied on our side.
 The Turnstile token is not sent (already verified).
@@ -91,9 +91,6 @@ side, since files are streamed through and never kept by us.
 | Case | Status | Body |
 |---|---|---|
 | contact / petition stored | `201` | `{ "reference": "C-2026-000124" }` / `{ "reference": "P-2026-000124" }`, matching `^[A-Z]{1,3}-\d{4}-\d{1,9}$` |
-| newsletter subscribe | `202` | anything; we always tell the visitor `pending` (no address enumeration). Send the double opt-in e-mail whose links go to the site's pages `/{lang}/newsletter/confirm?token=…` and `/{lang}/newsletter/unsubscribe?token=…` |
-| newsletter confirm / unsubscribe done | `200` | anything |
-| invalid or expired token | `422` | `{ "errors": { "token": "invalid" } }` |
 | a field the CMS refuses | `422` | `{ "errors": { "<field>": "<code>" } }` with codes from docs/backend.md §5 (and `duplicate`); other codes and all messages are not shown |
 | too many | `429` | `Retry-After` header (passed on, max 1 hour) |
 | bad signature, old timestamp, reused nonce | `401` | nothing useful |
@@ -104,13 +101,10 @@ with files.
 
 ## 5. Checklist for the CMS owner
 
-- [ ] Implement the three routes, the HMAC checks (§2) and the IP allowlist.
+- [ ] Implement the two routes, the HMAC checks (§2) and the IP allowlist.
 - [ ] Reference numbers from a per-year counter that can't repeat (row lock), never from time or a hash.
 - [ ] Phones encrypted at rest; files in private storage; retention jobs as in forms-design.md §7.
-- [ ] Newsletter: double opt-in, token stored only as a hash, valid 48 hours; unsubscribe link in every mail.
 - [ ] Send us: the intake base URL, the shared key (by a private channel), and confirm the allowlisted IP.
 - [ ] (2026-12-06) Optional but recommended: refuse a second petition/contact with the same
       `idempotencyKey` for 24 hours and answer it with the first reference (we already do this on our side
       when our own answer got through; this covers a forward that timed out after the CMS saved it).
-- [ ] Newsletter sign-up: we show the visitor `202 pending` for every answer below 500, so a `422
-      duplicate` or `429` from you is never shown; keep sending them, they are only for our logs.

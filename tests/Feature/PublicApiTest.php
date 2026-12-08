@@ -229,7 +229,7 @@ it('resolves the live homepage: windows, picks, fill by type and category, and l
     $latest = $block(['block_uid' => 'b4', 'kind' => 'latestNews', 'sort_order' => 1, 'item_count' => 3, 'source_types_json' => '["news","visit","decision"]']);
     $cat = $block(['block_uid' => 'b3', 'kind' => 'highlights', 'sort_order' => 2, 'item_count' => 4, 'source_types_json' => '["news"]', 'source_category_id' => 'cat_media']);
     $block(['block_uid' => 'b5', 'kind' => 'announcements', 'sort_order' => 3, 'item_count' => 3, 'source_types_json' => '["announcement"]', 'start_date' => '2026-12-02']);
-    $block(['block_uid' => 'b8', 'kind' => 'newsletter', 'sort_order' => 4, 'enabled' => false]);
+    $block(['block_uid' => 'b8', 'kind' => 'newsletter', 'sort_order' => 4]);
     $links = $block(['block_uid' => 'b2', 'kind' => 'quickCards', 'sort_order' => 5]);
     cms()->table('homepage_blocks')->insert(['version_id' => $draftV, 'block_uid' => 'b1', 'kind' => 'hero', 'title_ar' => 'DRAFT']);
 
@@ -246,7 +246,7 @@ it('resolves the live homepage: windows, picks, fill by type and category, and l
 
     $blocks = collect($this->getJson('/api/v1/public/homepage')->assertOk()->json('blocks'))->keyBy('id');
 
-    expect($blocks->keys()->all())->toBe(['b1', 'b4', 'b3', 'b2'])   // b5 starts tomorrow, b8 disabled
+    expect($blocks->keys()->all())->toBe(['b1', 'b4', 'b3', 'b2'])   // b5 starts tomorrow, b8 newsletter (removed)
         ->and($blocks['b1']['slides'])->toBe([['slug' => 'c-visit', 'art' => 'river', 'image' => null]])
         ->and($blocks['b4']['items']['ar'])->toBe(['c-dec', 'periodic-meeting', 'c-visit'])
         ->and($blocks['b4']['items']['en'])->toBe(['periodic-meeting'])  // only items public in English
