@@ -36,14 +36,23 @@ class PruneCacheCommand extends Command
 
         $now = time();
         $deleted = 0;
-        foreach (File::allFiles($dir) as $file) {
+        // Walk the folder as a stream and delete as we go: File::allFiles() would build (and sort) one
+        // object per file first, so the memory this job needs would grow with the very file count it
+        // exists to bound, and enough anonymous clients could make every run fail.
+        $files = new \RecursiveIteratorIterator(
+            new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS | \FilesystemIterator::CURRENT_AS_PATHNAME),
+        );
+        foreach ($files as $path) {
+            if (! is_string($path) || is_link($path) || ! is_file($path)) {
+                continue;
+            }
             // Laravel's file cache starts each file with its 10-digit expiry timestamp.
-            $handle = @fopen($file->getPathname(), 'rb');
+            $handle = @fopen($path, 'rb');
             $head = $handle !== false ? (string) fread($handle, 10) : '';
             if ($handle !== false) {
                 fclose($handle);
             }
-            if (ctype_digit($head) && (int) $head !== 0 && (int) $head < $now && @unlink($file->getPathname())) {
+            if (ctype_digit($head) && (int) $head !== 0 && (int) $head < $now && @unlink($path)) {
                 $deleted++;
             }
         }

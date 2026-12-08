@@ -7,6 +7,7 @@ namespace App\Console\Commands;
 use App\Modules\Cms\CmsFeatures;
 use App\Modules\Cms\CmsServer;
 use App\Modules\Cms\CmsTables;
+use App\Modules\Cms\PublicVisibility as V;
 use Illuminate\Console\Command;
 
 class CheckCmsSchemaCommand extends Command
@@ -28,6 +29,15 @@ class CheckCmsSchemaCommand extends Command
         }
         if (($version = $server->version()) !== null) {
             $this->info("CMS database server: MySQL {$version}.");
+        }
+        // Every MySQL session must start read-only (CmsConnection::INIT_COMMAND).
+        if (V::db()->getDriverName() === 'mysql') {
+            if ((int) (V::db()->selectOne('select @@session.transaction_read_only as v')->v ?? 0) !== 1) {
+                $this->error('The CMS database session is not read-only: check CmsConnection::INIT_COMMAND in config/database.php.');
+
+                return self::FAILURE;
+            }
+            $this->info('CMS database session: read-only.');
         }
 
         ['core' => $core, 'v2' => $v2, 'v3' => $v3] = CmsTables::missing();

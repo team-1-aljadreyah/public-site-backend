@@ -164,6 +164,51 @@ Leads left open (they depend on facts outside this repo; see the run-4 NEEDS-VAL
 - **Newsletter subscribe timing:** may show whether an address is already confirmed. It depends on
   CMS SMTP latency; the fix belongs in the CMS (answer before sending mail).
 
+## Audit run 6 (2026-12-08, deep profile) and fixes
+
+Report: `~/security-audit-skill/public-site-backend/run-6/`. Tests: `tests/Feature/AuditRun6Test.php`
+(each fix has tests that fail on the code before it).
+
+Confirmed findings, both fixed:
+
+- **Private CMS download URLs in pictures (low).** The https picture checks looked only at URL syntax,
+  so a CMS editor could put the CMS's logged-in `/api/v1/media/{id}/download` address (or any other host)
+  into a cover, body image, portrait, committee art, attachment or sitemap image. `Safe::mediaUrl` now
+  allows only `SITE_MEDIA_BASE_URL/public/…` (same host and port, no `private` or `download` segment, no
+  dot segments or double encoding, no query or fragment), and every picture and file sink uses it
+  (`Media::ref`, `Safe::doc` and `Html::image` bodies, `ContentRepository::files`, the sitemap images).
+  While `SITE_MEDIA_BASE_URL` is unset no https picture is served.
+- **`site:prune-cache` ran out of memory (low).** `File::allFiles()` held one object per cache file
+  (about 56 MB for 6000 files), so enough anonymous clients made every hourly run fail. The folder is
+  now walked as a stream and deleted as it goes; a failed run is logged.
+
+Leads (needs validation) fixed in our code:
+
+- **Arabic-only edits never rebuilt the site.** The rebuild fingerprint skipped the Arabic original. It
+  now hashes the Arabic row's text (title, summary, SEO fields, body) and its `updated_at`.
+- **Attachment with a stale public URL.** With a `mediaId`, only the public-media view's URL is used, so
+  a file made private after it was attached is left out.
+- **Caption text could rebuild a tag.** `Vtt::plain` removed control characters after `strip_tags`, so
+  `<`, TAB, `img …>` became a live tag. Control characters now go before each `strip_tags`, and any
+  `<` or `>` left is removed.
+- **Translation snapshots for any non-approved status.** Only `draft`, `review` and `missing` (the CMS's
+  re-edit states, C90) may show the last approved snapshot; any other status shows nothing.
+- **`/health` database check.** Runs one at a time behind a cache lock; the CMS connection gives up
+  after `CMS_DB_CONNECT_TIMEOUT` seconds (default 5).
+
+Leads left open:
+
+- **Per-phone / per-e-mail limit per sender IP:** the cms-backend audit (run 5) found the intake sends
+  no SMS or e-mail to the number or address in a form, so there is nobody to flood. A value-only cap
+  would let anyone block a citizen's phone from filing, so it was not added.
+- **Facebook video id not bound to the office page:** whether Facebook plays another page's video under
+  the office page's URL is Facebook behaviour, and the owner is not recorded by the CMS. It needs the
+  CMS to store the verified page id (oEmbed) before we can check it.
+
+Dependencies: `laravel/tinker` (and with it `psy/psysh`), `fakerphp/faker`, `laravel/pail` and
+`pestphp/pest-plugin-laravel` removed: none was used. `site:check-cms-schema` now checks that the CMS
+session is read-only (the README check that used tinker).
+
 ## cms-backend audit run 3: leads decided by our read path (2026-12-07)
 
 Tests: `tests/Feature/CmsLeadsTest.php` and two newsletter tests in `tests/Feature/FormsTest.php`.

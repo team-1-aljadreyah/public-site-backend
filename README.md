@@ -112,8 +112,8 @@ MYSQL_IT_HOST=127.0.0.1 MYSQL_IT_PORT=33068 MYSQL_IT_PASSWORD=root-local-only ph
     media, 4 settings groups). Tested on MySQL 8 by `RealMysqlReadOnlyTest` (cPanel-style privileges).
   - Either way: **re-run `site:grants-sql` after every update of this app** (new columns need new
     grants or views; `site:check-cms-schema` says which are missing).
-- [ ] As the app: `SELECT @@session.transaction_read_only;` returns `1`
-      (`php artisan tinker --execute='dump(DB::connection("cms")->selectOne("select @@session.transaction_read_only v"));'`).
+- [ ] As the app: the CMS session is read-only (`php artisan site:check-cms-schema` prints
+      "CMS database session: read-only." and fails otherwise).
 - [ ] `php artisan site:check-cms-schema --require-v3` passes on the server. It prints the schema level
       (v1 original, v2 = 2026-12-01 upgrade, v3 = the live CMS with albums, video length/platform, image
       sizes and the media view) and lists any feature that is off.

@@ -29,6 +29,14 @@ final class PublicVisibility
 {
     public const ORIGINAL_LANG = 'ar';
 
+    /**
+     * Translation statuses that may show the last approved snapshot: an approved translation being
+     * re-edited goes back to draft (or missing, if emptied) and then review, keeping its live
+     * snapshot (cms-backend ContentService, C90). Any other status (withdrawn, expired, rejected,
+     * or one the CMS adds later) shows nothing: allowlisted, not deny-listed.
+     */
+    public const SNAPSHOT_STATUSES = ['draft', 'review', 'missing'];
+
     public static function db(): ConnectionInterface
     {
         return DB::connection('cms');
@@ -61,7 +69,7 @@ final class PublicVisibility
             ->where(static function (Builder $q) use ($snapshots): void {
                 $q->where(static fn (Builder $a) => $a->where('status', 'approved')->whereNotNull('published_at'));
                 if ($snapshots) {
-                    $q->orWhere(static fn (Builder $b) => $b->where('status', '!=', 'approved')->where('live', true)->whereNotNull('live_snapshot_json'));
+                    $q->orWhere(static fn (Builder $b) => $b->whereIn('status', self::SNAPSHOT_STATUSES)->where('live', true)->whereNotNull('live_snapshot_json'));
                 }
             })
             ->whereIn('content_id', self::contentItems($now)->select('id'));
@@ -70,7 +78,7 @@ final class PublicVisibility
     /** For a row from translations(): show the snapshot instead of the row's (draft) columns? */
     public static function usesSnapshot(object $row): bool
     {
-        return ($row->status ?? 'approved') !== 'approved' && (bool) ($row->live ?? false) && ! empty($row->live_snapshot_json);
+        return in_array($row->status ?? 'approved', self::SNAPSHOT_STATUSES, true) && (bool) ($row->live ?? false) && ! empty($row->live_snapshot_json);
     }
 
     /** People who have an approved public snapshot. */

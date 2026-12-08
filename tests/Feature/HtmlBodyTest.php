@@ -11,6 +11,10 @@ declare(strict_types=1);
 use App\Modules\PublicApi\Support\Html;
 use Illuminate\Support\Carbon;
 
+beforeEach(function () {
+    config(['site.media_base_url' => 'https://media.example.gov.iq']); // pictures: the public media host only
+});
+
 function hDoc(array ...$content): array
 {
     return ['type' => 'doc', 'content' => $content];
@@ -66,7 +70,7 @@ it('renders the allowed structure', function () {
         ['type' => 'table', 'content' => [['type' => 'tableRow', 'content' => [
             ['type' => 'tableHeader', 'content' => [hPara(hTxt('h'))]], ['type' => 'tableCell', 'content' => [hPara(hTxt('c'))]],
         ]]]],
-        ['type' => 'image', 'attrs' => ['src' => 'https://media.example.gov.iq/p.jpg', 'alt' => 'a "quoted" alt']],
+        ['type' => 'image', 'attrs' => ['src' => 'https://media.example.gov.iq/public/p.jpg', 'alt' => 'a "quoted" alt']],
         hPara(hTxt('site', [hLink('/news/x')])),
     ));
 
@@ -75,7 +79,7 @@ it('renders the allowed structure', function () {
         .'<ul><li><p>one</p></li></ul><ol><li><p>two</p></li></ol>'
         .'<blockquote><p>q<br>r</p></blockquote><hr>'
         .'<table><tbody><tr><th><p>h</p></th><td><p>c</p></td></tr></tbody></table>'
-        .'<img src="https://media.example.gov.iq/p.jpg" alt="a &quot;quoted&quot; alt" loading="lazy" decoding="async">'
+        .'<img src="https://media.example.gov.iq/public/p.jpg" alt="a &quot;quoted&quot; alt" loading="lazy" decoding="async">'
         .'<p><a href="/news/x">site</a></p>');
     assertOnlyAllowedHtml($html);
 });
@@ -114,7 +118,7 @@ it('never lets markup, scripts, handlers, styles or unsafe URLs through', functi
     'image data src' => [hDoc(['type' => 'image', 'attrs' => ['src' => 'data:image/svg+xml,<svg onload=alert(1)>']]), ['data:', '<img', 'onload']],
     'image http src' => [hDoc(['type' => 'image', 'attrs' => ['src' => 'http://example.gov.iq/a.jpg']]), ['<img']],
     'image site-path src' => [hDoc(['type' => 'image', 'attrs' => ['src' => '/a.jpg']]), ['<img']],
-    'image onerror and alt breakout' => [hDoc(['type' => 'image', 'attrs' => ['src' => 'https://media.example.gov.iq/a.jpg', 'alt' => '" onerror="alert(1)', 'onerror' => 'alert(1)']]), ['onerror="']],
+    'image onerror and alt breakout' => [hDoc(['type' => 'image', 'attrs' => ['src' => 'https://media.example.gov.iq/public/a.jpg', 'alt' => '" onerror="alert(1)', 'onerror' => 'alert(1)']]), ['onerror="']],
     'unknown marks' => [hDoc(hPara(hTxt('a', [['type' => 'code'], ['type' => 'highlight', 'attrs' => ['color' => 'red']], ['type' => 'textStyle', 'attrs' => ['style' => 'x']]]))), ['<code', 'style', 'red']],
     'text not a string' => [hDoc(['type' => 'text', 'text' => ['<script>']]), ['script']],
     'not a doc at all' => [['type' => 'script', 'content' => '<script>alert(1)</script>'], ['script']],

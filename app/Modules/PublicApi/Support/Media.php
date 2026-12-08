@@ -16,7 +16,8 @@ use App\Modules\PublicApi\MediaLibrary;
  *
  * Media ids resolve through the public_site_media view (public files only, see MediaLibrary) with
  * their real width and height; null until that view and SITE_MEDIA_BASE_URL exist. URLs are
- * validated (https only, plain host, no other scheme, never YouTube) by Safe::httpsUrl.
+ * accepted only on the CMS's public media host under public/ (Safe::mediaUrl): never another host,
+ * and never the CMS's logged-in download path for private files.
  */
 final class Media
 {
@@ -33,7 +34,7 @@ final class Media
             return ['art' => null, 'image' => app(MediaLibrary::class)->image($value)];
         }
 
-        $url = Safe::httpsUrl($value);
+        $url = Safe::mediaUrl($value);
 
         return ['art' => null, 'image' => $url !== null ? ['src' => $url, 'width' => null, 'height' => null] : null];
     }

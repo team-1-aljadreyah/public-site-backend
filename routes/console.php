@@ -25,4 +25,5 @@ Schedule::command('site:check-cms-schema --require-v3')
 // many different clients can't fill the account's inode quota.
 Schedule::command('site:prune-cache')
     ->hourly()
-    ->withoutOverlapping(10);
+    ->withoutOverlapping(10)
+    ->onFailure(static fn () => Log::error('site:prune-cache failed: expired cache files are piling up; run it by hand to see why.'));

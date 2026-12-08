@@ -99,8 +99,9 @@ type L = { ar: string; en: string | null; ku: string | null; syr: string | null 
 
 Arabic is the original and always a string. Another language is `null` when its translation isn't
 approved (or doesn't exist); the site then shows Arabic with its "translation coming" notice. While an
-approved translation is being re-edited (CMS v2), the API keeps returning its last approved text,
-never the draft.
+approved translation is being re-edited (CMS v2, status `draft`, `review` or `missing`), the API keeps
+returning its last approved text, never the draft. Any other status (withdrawn, expired, rejected, or a
+new one) shows nothing (`null`).
 
 **Errors**: the CMS's shape: `{ "message": "...", "code": "...", "errors"?: { "<field>": "<problem>" } }`.
 `400 BAD_REQUEST`, `401 UNAUTHENTICATED`, `403 FORBIDDEN`, `404 NOT_FOUND`, `405 METHOD_NOT_ALLOWED`
@@ -119,7 +120,7 @@ itself**: every text and attribute value is escaped, nothing from the CMS is cop
 |---|---|
 | Tags | `p` `h2` `h3` `ul` `ol` `li` `blockquote` `hr` `br` `table` `tbody` `tr` `th` `td` `strong` `em` `u` `a` `img` |
 | `a` | `href` (https:// or a site path, §2.2) and `rel="noopener noreferrer nofollow"` on external links |
-| `img` | `src` (https:// only), `alt`, `loading="lazy"`, `decoding="async"` |
+| `img` | `src` (a file on the public media host only, §2.2), `alt`, `loading="lazy"`, `decoding="async"` |
 | `p`, `h2`, `h3` | `class="align-left \| align-center \| align-right \| align-justify"` (the editor's alignment) |
 | Everything else | dropped: `script`, `style`, `iframe`, `object`, `embed`, `svg`, `form`, event handlers (`on…`), `style`/`id`/`class` from the CMS, `javascript:`, `data:`, `vbscript:`, `http:`, `mailto:`, `//host`, `/\host`, YouTube. A bad link keeps its text without the link; a bad picture is dropped; `h1` becomes `h2`. |
 
@@ -132,9 +133,9 @@ Content-Security-Policy (§8) is still recommended as a second layer. Style the 
 | Field | Allowed | Otherwise |
 |---|---|---|
 | Body link `href` | `https://host/…` or a site path `/…` (not `//…` or `/\…`) | the link is dropped, the text stays |
-| Body image `src` | `https://host/…` | dropped |
-| Picture `src` (cover, photos, portraits…) | `https://host/…`: the public media bucket or an https address, **never** the CMS's logged-in `/media/{id}/download` | `null` |
-| File `url` | `https://host/…` in the public media bucket | `null` |
+| Body image `src` | `SITE_MEDIA_BASE_URL/public/…` (the CMS's public media host); a site path `/…` in the JSON body | dropped |
+| Picture `src` (cover, photos, portraits…), in JSON, HTML and the sitemap | `SITE_MEDIA_BASE_URL/public/…` only: no other host, never the CMS's logged-in `/api/v1/media/{id}/download`, `private/…`, a `private` or `download` segment, dot segments, double encoding, a query or a fragment. All `null` while `SITE_MEDIA_BASE_URL` is unset | `null` |
+| File `url` | same rule as pictures; with a `mediaId`, only the public-media view's URL | the file is left out |
 | Menu and homepage link `href` | a known section (`/`, `/news`, …), `/news/{slug}` of public content, or `https://host/…` | the item is dropped |
 | Social links, people `website`, album and download URLs | `https://host/…` | dropped / `null` |
 | Redirects `from` / `to` | `from` a plain site path that isn't `/`, a language root or a real page (petitions, contact, every section, info and content pages), no `*`, `:name` or query; `to` a plain site path or `https://` to the site's own host or `SITE_REDIRECT_HOSTS` (never `//host`, `/\host`, `http://`, `*`, `:name`); status 301 or 302; `from` ≠ `to` | that redirect is dropped |
@@ -156,7 +157,7 @@ A CMS picture reference (`art`, a video cover, a portrait, the share image) is o
 | In the CMS | `art` | the image field |
 |---|---|---|
 | A drawn placeholder name (`podium, meeting, river, arches, document, lattice`) | the name | `null` |
-| An `https://` URL | `null` | `{ src, width: null, height: null }` |
+| An `https://` URL on the public media host under `public/` | `null` | `{ src, width: null, height: null }` (any other URL: `null`) |
 | A media library id (`m_…`) | `null` | `{ src, width, height }`: the public file with its real size |
 
 Media library pictures are read through a view of **public** media only (`public_site_media`, never a
@@ -186,7 +187,7 @@ All under `https://<api-host>/api/v1`. Read endpoints need `X-Build-Token`.
 | `GET /public/people` | approved officials named in items (`people[].personId`) and on the biography page |
 | `GET /public/albums`, `GET /public/downloads` | photo albums and the downloads center (files in this repo, not in the CMS) |
 | `GET /public/sitemap.xml`, `GET /public/robots.txt` | canonical multilingual XML sitemap (`application/xml`) and `robots.txt` (`text/plain`), built completely on the backend so Cloudflare Pages only clones them verbatim |
-| `GET /health` | `{ "ok": true }`, or `503 { "ok": false }`. No token. |
+| `GET /health` | `{ "ok": true }`, or `503 { "ok": false }`. No token. The database check is cached 30 s and runs one at a time (a request that arrives while it runs gets the cached answer, or `503`); the connection gives up after `CMS_DB_CONNECT_TIMEOUT` seconds (default 5). |
 | `POST /public/contact-messages`, `/public/petitions` | the forms (§5). No token; CORS. |
 
 Search needs no endpoint (built from `/public/content`).
@@ -228,8 +229,10 @@ type Fields =
 
 `?type=` takes a `CmsType`; `?page=` a page number. Anything else: `422`. A decision's attached file is
 `files[0]` (name, size, `url`). The CMS stores `url` as `https://<storage>/public/…` for a public file
-and as its logged-in `/api/v1/media/{id}/download` path for a private one: only files with an `https://`
-address are returned. A private file is left out completely (not even its name or size).
+and as its logged-in `/api/v1/media/{id}/download` path for a private one: only files on the public
+media host under `public/` are returned (§2.2). When an entry has a `mediaId`, the public-media view
+decides and its URL is used: a file made private after it was attached is left out even if its old
+public `url` is still stored. A private file is left out completely (not even its name or size).
 
 ### 3.2 `GET /public/content/{slug}` → `ContentItem` with `texts[lang].body`
 

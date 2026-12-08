@@ -29,6 +29,7 @@ use Tests\Support\CmsSchema;
 const AUDIT_HOOK = 'https://api.cloudflare.com/client/v4/pages/webhooks/deploy_hooks/audit-test-token';
 
 beforeEach(function () {
+    config(['site.media_base_url' => 'https://media.example.gov.iq']); // pictures: the public media host only
     $this->now = Carbon::parse('2026-12-06 09:00:00', 'UTC');
     Carbon::setTestNow($this->now);
 });
@@ -276,7 +277,7 @@ function strictTags(string $html): array
 it('writes body HTML that a strict check always agrees with: quoted, escaped, no invisible characters inside tags', function (string $alt, string $text) {
     $doc = ['type' => 'doc', 'content' => [
         ['type' => 'paragraph', 'content' => [['type' => 'text', 'text' => $text, 'marks' => [['type' => 'link', 'attrs' => ['href' => "https://example.gov.iq/a\u{00A0}b"]]]]]],
-        ['type' => 'image', 'attrs' => ['src' => 'https://x.invalid/a.png', 'alt' => $alt]],
+        ['type' => 'image', 'attrs' => ['src' => 'https://media.example.gov.iq/public/a.png', 'alt' => $alt]],
     ]];
 
     $html = Html::fromDoc($doc);
@@ -298,7 +299,7 @@ it('writes body HTML that a strict check always agrees with: quoted, escaped, no
         }
     }
 })->with([
-    'the audit\'s example' => ['x onerror=alert(1) ', '<img src="https://x.invalid/a.png" alt= "x onerror=alert(1) ">'],
+    'the audit\'s example' => ['x onerror=alert(1) ', '<img src="https://media.example.gov.iq/public/a.png" alt= "x onerror=alert(1) ">'],
     'quote breakout' => ['x" onerror="alert(1)', 'a" onclick="x'],
     'tag breakout' => ['">"<img src=x onerror=alert(1)>', '</p><script>alert(1)</script>'],
     'no-break space' => ["x\u{00A0}onerror=alert(1)", "<img\u{00A0}src=x\u{00A0}onerror=alert(1)>"],
@@ -309,13 +310,13 @@ it('writes body HTML that a strict check always agrees with: quoted, escaped, no
 ]);
 
 it('also agrees with the site\'s own checkedBody regex (src/shared/api/map.ts)', function () {
-    $doc = ['type' => 'doc', 'content' => [['type' => 'image', 'attrs' => ['src' => 'https://x.invalid/a.png', 'alt' => '">" src=x onerror=alert(1) x="']]]];
+    $doc = ['type' => 'doc', 'content' => [['type' => 'image', 'attrs' => ['src' => 'https://media.example.gov.iq/public/a.png', 'alt' => '">" src=x onerror=alert(1) x="']]]];
     $html = Html::fromDoc($doc);
 
     // The site's tag regex stops at the first ">": with every ">" in values escaped, it sees whole tags.
     preg_match_all('/<\/?([a-zA-Z0-9]+)([^>]*)>/', $html, $m);
     expect(implode('', $m[0]))->toBe($html)
-        ->and($html)->toBe('<img src="https://x.invalid/a.png" alt="&quot;&gt;&quot; src=x onerror=alert(1) x=&quot;" loading="lazy" decoding="async">');
+        ->and($html)->toBe('<img src="https://media.example.gov.iq/public/a.png" alt="&quot;&gt;&quot; src=x onerror=alert(1) x=&quot;" loading="lazy" decoding="async">');
 });
 
 // ---------------------------------------------------------------- redirects (frontend audit)

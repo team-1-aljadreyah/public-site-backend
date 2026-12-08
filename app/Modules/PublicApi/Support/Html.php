@@ -95,7 +95,7 @@ final class Html
 
     private static function image(array $attrs): string
     {
-        $src = Safe::httpsUrl($attrs['src'] ?? null);
+        $src = Safe::mediaUrl($attrs['src'] ?? null);
 
         return $src === null ? '' : '<img src="'.self::attr($src).'" alt="'.self::attr(Text::str($attrs['alt'] ?? '')).'" loading="lazy" decoding="async">';
     }

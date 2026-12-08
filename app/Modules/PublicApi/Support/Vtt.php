@@ -77,14 +77,22 @@ final class Vtt
     /**
      * Cue text as plain text only: tags removed, entities decoded (then tags removed again, so an
      * encoded "&lt;b&gt;" can't come back as a tag), control characters and invalid UTF-8 dropped.
+     * Control characters go BEFORE each strip_tags (removing them afterwards could join "<", TAB,
+     * "img" back into a tag), and any "<" or ">" still left at the end is removed: cue text never
+     * carries markup.
      */
     public static function plain(string $text): string
     {
-        $text = html_entity_decode(strip_tags($text), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $text = self::controls(mb_scrub($text, 'UTF-8'));
+        $text = self::controls(html_entity_decode(strip_tags($text), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
         $text = strip_tags($text);
-        $text = (string) preg_replace('/[\x00-\x09\x0B-\x1F\x7F\x{200E}\x{200F}]/u', '', mb_scrub($text, 'UTF-8'));
 
-        return trim($text);
+        return trim(str_replace(['<', '>'], '', $text));
+    }
+
+    private static function controls(string $text): string
+    {
+        return (string) preg_replace('/[\x00-\x09\x0B-\x1F\x7F\x{200E}\x{200F}]/u', '', $text);
     }
 
     private static function time(string $value): ?float

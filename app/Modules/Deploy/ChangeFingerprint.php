@@ -16,7 +16,7 @@ use Carbon\CarbonInterface;
  * When it changes, the site needs a rebuild.
  *
  * It covers the cases the CMS doesn't send a deploy hook for (cms-backend 2026-12-01):
- * edits to already-published items, approved translations dropping back to draft,
+ * edits to already-published items (Arabic original included), approved translations dropping back to draft,
  * people approvals, category/tag changes and tag merges, media alt text / video / captions,
  * homepage block date windows opening or closing, and edits to our own content/ files.
  * Time-based visibility (publish_at, expire_at, block dates) is evaluated against $now,
@@ -51,6 +51,15 @@ final class ChangeFingerprint
                 ->map(static fn ($r) => V::usesSnapshot($r)
                     ? [$r->content_id, $r->lang, 'snapshot', sha1((string) $r->live_snapshot_json)]
                     : [$r->content_id, $r->lang, $r->updated_at])->all(),
+            // The Arabic original is served whatever its status (ContentRepository), and an edit to it
+            // need not touch content_items.updated_at: hash its text and its own updated_at, so an
+            // Arabic-only correction (a redaction, say) still rebuilds the site.
+            'original' => $db->table('content_translations')->where('lang', V::ORIGINAL_LANG)
+                ->whereIn('content_id', $visibleIds)->orderBy('content_id')
+                ->get(['content_id', 'updated_at', 'title', 'summary', 'seo_slug', 'seo_title', 'seo_description', 'body_json'])
+                ->map(static fn ($r) => [$r->content_id, $r->updated_at, sha1((string) json_encode(
+                    [$r->title, $r->summary, $r->seo_slug, $r->seo_title, $r->seo_description, $r->body_json], JSON_UNESCAPED_UNICODE,
+                ))])->all(),
             // A tag merge rewrites content_tags without touching the items.
             'contentTags' => $db->table('content_tags')->whereIn('content_id', $visibleIds)
                 ->orderBy('content_id')->orderBy('tag_id')->get(['content_id', 'tag_id'])

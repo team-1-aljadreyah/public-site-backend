@@ -108,7 +108,7 @@ it('can read exactly the granted columns, and the schema check passes', function
     expect($cms->table('tag_translations')->pluck('tag_id')->all())->toBe(['tag_sample'])
         ->and($cms->table('people')->value('approved_snapshot_json'))->toContain('اسم');
 
-    $this->artisan('site:check-cms-schema')->assertSuccessful();
+    $this->artisan('site:check-cms-schema')->expectsOutput('CMS database session: read-only.')->assertSuccessful();
 })->group('mysql');
 
 it('blocks every kind of write through the read-only user', function (string $sql) {

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\PublicApi\Support;
 
+use App\Modules\PublicApi\MediaLibrary;
+
 /**
  * Last server-side check before the public site. Nothing from the CMS database or the content
  * files is trusted to be clean (a CMS bug, a hand-edited row or an import could put anything there),
@@ -13,7 +15,9 @@ namespace App\Modules\PublicApi\Support;
  *   (unknown nodes with their content, unknown attributes silently). Depth and size are capped.
  * - Links: https://, mailto:, or a site path "/…" that is not "//…" or "/\…" (protocol-relative
  *   tricks). Plain http:// is dropped: the site is https only.
- * - Image sources: https:// or a site path, same rule.
+ * - Image sources: a site path, or a file on the CMS's public media host under its public/ prefix
+ *   (mediaUrl). Any other https:// picture, including the CMS's logged-in download path for private
+ *   files, is dropped.
  * Plain strings are always plain text; the site must render them as text, never as HTML.
  */
 final class Safe
@@ -141,6 +145,45 @@ final class Safe
         return self::https($value);
     }
 
+    /**
+     * A picture or file address the public site may show: https, on the CMS's public media host
+     * (SITE_MEDIA_BASE_URL, the CMS's AWS_URL) and under its public/ prefix. Anything else is null:
+     * other hosts, the CMS's logged-in download path (/api/v1/media/{id}/download, used for private
+     * and restricted files), private/… keys, a "download" or "private" segment, dot segments,
+     * double encoding, a query or a fragment. Null for everything while SITE_MEDIA_BASE_URL is unset.
+     */
+    public static function mediaUrl(mixed $value): ?string
+    {
+        $url = self::httpsUrl($value);
+        $base = MediaLibrary::baseUrl();
+        if ($url === null || $base === null || str_contains($url, '?') || str_contains($url, '#')) {
+            return null;
+        }
+        $u = parse_url($url);
+        $b = parse_url($base);
+        if (! is_array($u) || ! is_array($b)
+            || strcasecmp((string) ($u['host'] ?? ''), (string) ($b['host'] ?? '')) !== 0
+            || ($u['port'] ?? 443) !== ($b['port'] ?? 443)) {
+            return null;
+        }
+        $prefix = ($b['path'] ?? '').'/public/';
+        $path = (string) ($u['path'] ?? '');
+        if (! str_starts_with($path, $prefix)) {
+            return null;
+        }
+        $key = rawurldecode(substr($path, strlen($prefix)));
+        if ($key === '' || str_contains($key, '%') || str_contains($key, '\\') || preg_match('/[\x00-\x1f\x7f]/', $key) === 1) {
+            return null;
+        }
+        foreach (explode('/', $key) as $segment) {
+            if ($segment === '' || $segment === '.' || $segment === '..' || in_array(strtolower($segment), ['private', 'download'], true)) {
+                return null;
+            }
+        }
+
+        return $url;
+    }
+
     /** https:// only (external links in settings, people websites), never YouTube. */
     public static function httpsUrl(mixed $value): ?string
     {
@@ -219,6 +262,9 @@ final class Safe
         }
         if ($type === 'image') {
             $src = self::src($attrs['src'] ?? null);
+            if ($src !== null && ! str_starts_with($src, '/')) {
+                $src = self::mediaUrl($src); // https pictures: the public media host only
+            }
             if ($src === null) {
                 return null;
             }

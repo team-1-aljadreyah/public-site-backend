@@ -9,7 +9,7 @@ info:
     with the `X-Build-Token` header (a Cloudflare build secret, never a `NEXT_PUBLIC_` variable).
     Published content only. All text in four languages (ar, en, ku, syr); a language that isn't public
     is `null`. Dates are ISO 8601 UTC (`2026-12-03T09:00:00Z`). `body` is clean HTML (docs/backend.md §2.1);
-    every other string is plain text. Image and file URLs are public https URLs, never the CMS's
+    every other string is plain text. Image and file URLs are on the CMS's public media host (SITE_MEDIA_BASE_URL/public/…), never the CMS's
     logged-in download path. Lists are paged, 200 per page.
 
     **Forms** (`POST /public/contact-messages`, `/public/petitions`) are called
@@ -130,7 +130,7 @@ components:
       type: object
       required: [src, width, height]
       properties:
-        src: { type: string, format: uri, description: Public https URL (the public media bucket or an https address). }
+        src: { type: string, format: uri, description: 'Public https URL on the CMS public media host (SITE_MEDIA_BASE_URL/public/...).' }
         width: { type: [integer, 'null'] }
         height: { type: [integer, 'null'] }
     File:
@@ -140,7 +140,7 @@ components:
         name: { type: string }
         kind: { type: [string, 'null'] }
         size: { type: [string, 'null'], examples: [240 KB] }
-        url: { type: string, format: uri, description: Public https URL. Files without one (private files) are left out of the list. }
+        url: { type: string, format: uri, description: 'Public https URL on the CMS public media host (SITE_MEDIA_BASE_URL/public/...). Files without one (private files) are left out of the list.' }
     Paged:
       type: object
       required: [page, perPage, total, pages]
@@ -166,7 +166,7 @@ components:
           description: |
             Clean HTML, only on GET /public/content/{slug}. Tags: p h2 h3 ul ol li blockquote hr br table tbody tr th td
             strong em u a img. Attributes: a[href rel], img[src alt loading decoding], p/h2/h3[class=align-left|center|right|justify].
-            Links: https:// or a site path; pictures: https:// only. No scripts, styles, event handlers or iframes.
+            Links: https:// or a site path; pictures: the public media host only. No scripts, styles, event handlers or iframes.
     Cue:
       type: object
       properties:

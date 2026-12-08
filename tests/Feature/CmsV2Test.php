@@ -12,6 +12,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
 beforeEach(function () {
+    config(['site.media_base_url' => 'https://media.example.gov.iq']); // pictures: the public media host only
     config(['site.build_token' => TEST_BUILD_TOKEN]);
     $this->withHeaders(['X-Build-Token' => TEST_BUILD_TOKEN]);
     $this->now = Carbon::parse('2026-12-01 09:00:00', 'UTC');
@@ -263,7 +264,7 @@ it('returns https picture URLs, never other schemes, and null for media ids', fu
         ->and($item['cover'])->toBe($src === null ? null : ['src' => $src, 'width' => null, 'height' => null]);
 })->with([
     'placeholder name' => ['podium', 'podium', null],
-    'https URL' => ['https://media.example.gov.iq/a.webp', null, 'https://media.example.gov.iq/a.webp'],
+    'https URL' => ['https://media.example.gov.iq/public/a.webp', null, 'https://media.example.gov.iq/public/a.webp'],
     'media id' => ['m_01kabc', null, null],
     'http URL' => ['http://media.example.gov.iq/a.webp', null, null],
     'javascript' => ['javascript:alert(1)', null, null],
@@ -274,13 +275,13 @@ it('returns https picture URLs, never other schemes, and null for media ids', fu
 
 it('gives people an https portrait or null', function () {
     cms()->table('people')->insert([
-        ['id' => 'p_1', 'code' => 'P-1', 'kind' => 'minister', 'approved_snapshot_json' => json_encode(['name' => ['ar' => 'أ'], 'portrait' => 'https://media.example.gov.iq/p.jpg'])],
+        ['id' => 'p_1', 'code' => 'P-1', 'kind' => 'minister', 'approved_snapshot_json' => json_encode(['name' => ['ar' => 'أ'], 'portrait' => 'https://media.example.gov.iq/public/p.jpg'])],
         ['id' => 'p_2', 'code' => 'P-2', 'kind' => 'minister', 'approved_snapshot_json' => json_encode(['name' => ['ar' => 'ب'], 'portrait' => 'm_01kxyz'])],
     ]);
 
     $people = collect($this->getJson('/api/v1/public/people')->json('people'))->keyBy('id');
 
-    expect($people['p_1']['portrait'])->toBe(['src' => 'https://media.example.gov.iq/p.jpg', 'width' => null, 'height' => null])
+    expect($people['p_1']['portrait'])->toBe(['src' => 'https://media.example.gov.iq/public/p.jpg', 'width' => null, 'height' => null])
         ->and($people['p_2']['portrait'])->toBeNull();
 });
 

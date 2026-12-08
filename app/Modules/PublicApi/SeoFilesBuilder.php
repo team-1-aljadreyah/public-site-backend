@@ -580,12 +580,12 @@ final class SeoFilesBuilder
     private function contentImages(array $record): array
     {
         $urls = [];
-        $coverSrc = Safe::httpsUrl($record['image']['src'] ?? null);
+        $coverSrc = Safe::mediaUrl($record['image']['src'] ?? null);
         if ($coverSrc !== null) {
             $urls[$coverSrc] = true;
         }
         foreach ((array) ($record['photos'] ?? []) as $photo) {
-            $src = Safe::httpsUrl($photo['src'] ?? null);
+            $src = Safe::mediaUrl($photo['src'] ?? null);
             if ($src !== null) {
                 $urls[$src] = true;
             }
@@ -605,7 +605,7 @@ final class SeoFilesBuilder
             if (! is_array($photo)) {
                 continue;
             }
-            $src = Safe::httpsUrl($photo['src'] ?? null);
+            $src = Safe::mediaUrl($photo['src'] ?? null);
             if ($src !== null) {
                 $urls[$src] = true;
             }
@@ -617,7 +617,7 @@ final class SeoFilesBuilder
     /** @return list<string> */
     private function singleImageList(mixed $src): array
     {
-        $valid = Safe::httpsUrl($src);
+        $valid = Safe::mediaUrl($src);
 
         return $valid !== null ? [$valid] : [];
     }

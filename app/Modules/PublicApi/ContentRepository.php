@@ -344,9 +344,10 @@ final class ContentRepository
     /**
      * Attached files: the CMS stores { name, kind, size, url? }. `url` is an https:// address for a
      * public file (https://<storage>/public/…) or the CMS's logged-in path /api/v1/media/{id}/download
-     * for a private one: only https:// URLs pass (Safe::httpsUrl). A file without a public URL is
+     * for a private one: only public media-host URLs pass (Safe::mediaUrl). A file without a public URL is
      * left out completely: not even its name or size is shown.
-     * A `mediaId` (if the CMS ever adds one) is resolved through the public-media view as a fallback.
+     * A `mediaId` (if the CMS ever adds one) wins: only the public-media view's URL is used, so a file
+     * made private after it was attached disappears even if its old public url is still stored.
      *
      * @return list<array{name: string, kind: ?string, size: ?string, url: string}>
      */
@@ -356,8 +357,13 @@ final class ContentRepository
         $media = app(MediaLibrary::class);
         foreach (is_array($raw) ? array_slice($raw, 0, 50) : [] as $file) {
             if (is_array($file) && is_string($file['name'] ?? null) && trim($file['name']) !== '') {
-                $public = $media->file($file['mediaId'] ?? null);
-                $url = Safe::httpsUrl($file['url'] ?? null) ?? ($public['url'] ?? null);
+                $mediaId = $file['mediaId'] ?? null;
+                $public = $media->file($mediaId);
+                // With a media id, the public-media view decides: a stored url of a file that has
+                // since been made private (or deleted) is never served.
+                $url = is_string($mediaId) && MediaLibrary::isId($mediaId)
+                    ? ($public['url'] ?? null)
+                    : Safe::mediaUrl($file['url'] ?? null);
                 if ($url === null) {
                     continue; // private (or unreadable): nothing about it leaves this API
                 }

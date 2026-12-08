@@ -15,6 +15,10 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 
+beforeEach(function () {
+    config(['site.media_base_url' => 'https://media.example.gov.iq']); // pictures: the public media host only
+});
+
 function asBuild($test)
 {
     config(['site.build_token' => TEST_BUILD_TOKEN]);
@@ -36,7 +40,7 @@ function hostileDoc(): string
         ['type' => 'iframe', 'attrs' => ['src' => 'https://evil.example']],
         ['type' => 'html', 'content' => '<script>alert(1)</script>'],
         ['type' => 'image', 'attrs' => ['src' => 'data:text/html,<script>alert(1)</script>', 'onerror' => 'alert(1)']],
-        ['type' => 'image', 'attrs' => ['src' => 'https://media.example.gov.iq/a.webp', 'alt' => 'صورة', 'onerror' => 'alert(1)']],
+        ['type' => 'image', 'attrs' => ['src' => 'https://media.example.gov.iq/public/a.webp', 'alt' => 'صورة', 'onerror' => 'alert(1)']],
         ['type' => 'heading', 'attrs' => ['level' => 1], 'content' => [['type' => 'text', 'text' => 'h']]],
     ]]);
 }
@@ -54,7 +58,7 @@ it('F1: strips every unsafe node, mark, attribute and link from rich text', func
     // Text kept, unsafe links unlinked (mailto: too: bodies link https:// and site paths only),
     // unknown nodes/marks/attributes gone, h1 → h2.
     expect($body)->toBe('<p class="align-center">safeprotoback<a href="/news/x">ok</a>mailuserinfo</p>'
-        .'<img src="https://media.example.gov.iq/a.webp" alt="صورة" loading="lazy" decoding="async"><h2>h</h2>');
+        .'<img src="https://media.example.gov.iq/public/a.webp" alt="صورة" loading="lazy" decoding="async"><h2>h</h2>');
     Carbon::setTestNow();
 });
 

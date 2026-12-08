@@ -66,6 +66,8 @@ return [
             'options' => extension_loaded('pdo_mysql') ? array_filter([
                 Mysql::ATTR_INIT_COMMAND => CmsConnection::INIT_COMMAND,
                 Mysql::ATTR_SSL_CA => env('CMS_DB_SSL_CA'),
+                // A stalled CMS database fails fast instead of holding a PHP worker (seconds).
+                PDO::ATTR_TIMEOUT => max(1, (int) env('CMS_DB_CONNECT_TIMEOUT', 5)),
             ]) : [],
         ],
 

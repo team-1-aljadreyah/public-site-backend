@@ -14,6 +14,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\File;
 
 beforeEach(function () {
+    config(['site.media_base_url' => 'https://media.example.gov.iq']); // pictures: the public media host only
     config(['site.build_token' => TEST_BUILD_TOKEN]);
     $this->withHeaders(['X-Build-Token' => TEST_BUILD_TOKEN]);
     $this->now = Carbon::parse('2026-12-01 09:00:00', 'UTC');
@@ -69,7 +70,7 @@ it('accepts Facebook videos only from the office page, strictly', function (stri
 
 it('serves Facebook videos from the library with platform, url and cover; never other pages or YouTube', function () {
     config(['site.facebook_pages' => 'alkhazaliofc']);
-    libraryVideo('m_fb', 'https://www.facebook.com/alkhazaliofc/videos/42', art: 'https://media.example.gov.iq/cover.jpg');
+    libraryVideo('m_fb', 'https://www.facebook.com/alkhazaliofc/videos/42', art: 'https://media.example.gov.iq/public/cover.jpg');
     libraryVideo('m_other', 'https://www.facebook.com/otherpage/videos/43');
     libraryVideo('m_yt', 'https://www.youtube.com/watch?v=abc', 'https://www.youtube.com/embed/abc', 'ready');
     libraryVideo('m_priv', 'https://www.facebook.com/alkhazaliofc/videos/44', visibility: 'private');
@@ -79,7 +80,7 @@ it('serves Facebook videos from the library with platform, url and cover; never 
     expect($item)->toMatchArray([
         'id' => 'm_fb', 'platform' => 'facebook', 'url' => 'https://www.facebook.com/alkhazaliofc/videos/42',
         'embedUrl' => null, 'rumbleId' => null, 'length' => null,
-        'cover' => ['src' => 'https://media.example.gov.iq/cover.jpg', 'width' => null, 'height' => null],
+        'cover' => ['src' => 'https://media.example.gov.iq/public/cover.jpg', 'width' => null, 'height' => null],
     ]);
 
     // Attached to c_1, so not in the library list; the others are refused or private.
@@ -162,7 +163,7 @@ it('builds the biography page from the approved record of the configured person,
     File::put("{$dir}/settings.json", json_encode(['staffEmailUrl' => null, 'biographyPersonCode' => 'P-HEAD1']));
     cms()->table('people')->insert(['id' => 'p_1', 'code' => 'P-HEAD1', 'kind' => 'government', 'approved_snapshot_json' => json_encode([
         'kind' => 'government', 'active' => true, 'email' => 'private@example.gov.iq',
-        'name' => ['ar' => 'الاسم', 'en' => 'Name'], 'bio' => ['ar' => 'سيرة'], 'portrait' => 'https://media.example.gov.iq/portrait.webp',
+        'name' => ['ar' => 'الاسم', 'en' => 'Name'], 'bio' => ['ar' => 'سيرة'], 'portrait' => 'https://media.example.gov.iq/public/portrait.webp',
         'positions' => [
             ['title' => ['ar' => 'منصب سابق'], 'body' => ['ar' => ''], 'start' => '2018-01-01', 'end' => '2022-06-30'],
             ['title' => ['ar' => 'نائب رئيس مجلس الوزراء'], 'body' => ['ar' => ''], 'start' => '2024-05-01'],
@@ -174,7 +175,7 @@ it('builds the biography page from the approved record of the configured person,
 
     expect($bio['name']['en'])->toBe('Name')
         ->and($bio['title']['ar'])->toBe('نائب رئيس مجلس الوزراء')
-        ->and($bio['portrait'])->toBe(['src' => 'https://media.example.gov.iq/portrait.webp', 'width' => null, 'height' => null])
+        ->and($bio['portrait'])->toBe(['src' => 'https://media.example.gov.iq/public/portrait.webp', 'width' => null, 'height' => null])
         ->and(array_map(fn ($e) => [$e['startYear'], $e['endYear']], $bio['entries']))->toBe([[2024, null], [2018, 2022]])
         ->and(json_encode($bio))->not->toContain('private@');
 
