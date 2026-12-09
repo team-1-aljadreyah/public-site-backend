@@ -124,9 +124,15 @@ MYSQL_IT_HOST=127.0.0.1 MYSQL_IT_PORT=33068 MYSQL_IT_PASSWORD=root-local-only ph
       the `video_id` of every content item, any status, and nothing else. `/public/videos` needs it to
       leave out videos of draft or scheduled items; without it the list is empty (fail closed) and
       `site:check-cms-schema` reports it missing. Re-run `site:grants-sql --mode=views` after updating.
-- [ ] **Public media** (both setups create the `public_site_media` view): set `SITE_MEDIA_BASE_URL` to
-      the CMS's public media address (its `AWS_URL`; today `https://storage.ama8.uk`, no trailing path). Without it every
-      media library picture or file comes back `null`. The view has only public, non-video files whose
+- [ ] **Public media** (both setups create the `public_site_media` view): in the server's `.env`
+      (never committed) set `SITE_MEDIA_BASE_URL=https://storage.ama8.uk`, the CMS's public media
+      address (its `AWS_URL`, no path; a trailing `/` is ignored), then `php artisan config:cache`. Without
+      it **every** picture and file comes back `null`: media library ids, and https pictures too, which
+      are served only from `SITE_MEDIA_BASE_URL/public/…`. If the CMS's `AWS_URL` ever changes, change this
+      too. Check once after deploy: open a published item's picture in the CMS media library and copy its
+      URL; `GET /api/v1/public/content/{slug}` (with the build token) must return exactly the same URL as
+      `cover.src` (e.g. `https://storage.ama8.uk/public/2026/12/<uuid>.jpg`; the CMS builds it as
+      `AWS_URL/<object_key>`, and so do we). The view has only public, non-video files whose
       key starts with `public/`; their size comes from `w`/`h` (fallback: `dims`, e.g. `2048x1376`):
 
       ```sql

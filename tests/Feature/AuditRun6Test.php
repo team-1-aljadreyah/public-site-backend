@@ -280,3 +280,29 @@ it('does not start a second database check while one is running', function () {
     $this->getJson('/api/v1/health')->assertOk()->assertExactJson(['ok' => true]);
     expect(Cache::get('health:cms-db'))->toBeTrue();
 });
+
+// ------------------------------------------------- SITE_MEDIA_BASE_URL builds the CMS's own public URL
+
+it('builds the same picture URL as the CMS media library for SITE_MEDIA_BASE_URL=https://storage.ama8.uk', function (string $base) {
+    if (cmsBelowV3()) {
+        $this->markTestSkipped('Uses the live CMS media view (v3).');
+    }
+    // The CMS's URL for this key: Storage::disk('r2_public')->url($key) with AWS_URL=https://storage.ama8.uk
+    // (StorageManager::publicUrl; keys are public/YYYY/MM/<uuid>.<ext>, MediaService). Checked against
+    // the CMS's own code on 2026-12-09 (with and without a trailing slash on AWS_URL).
+    $key = 'public/2026/12/0193a4f2-7c1e-4b8a-9d2e-5f6a7b8c9d0e.jpg';
+    $cmsUrl = 'https://storage.ama8.uk/public/2026/12/0193a4f2-7c1e-4b8a-9d2e-5f6a7b8c9d0e.jpg';
+    config(['site.media_base_url' => $base]);
+    cms()->table('media_assets')->insert(['id' => 'm_live', 'uuid' => 'u-live', 'kind' => 'image', 'disk' => 'r2_public', 'object_key' => $key,
+        'original_filename' => 'cover.jpg', 'size_label' => '1 MB', 'w' => 1600, 'h' => 900, 'visibility' => 'public',
+        'uploaded_at' => ts($this->now), 'updated_at' => ts($this->now)]);
+    cmsContent('c_lib', $this->now, ['art' => 'm_live']);
+    cmsContent('c_url', $this->now, ['art' => $cmsUrl]);
+    cmsTranslation('c_lib', 'ar', $this->now, ['seo_slug' => 'from-library']);
+    cmsTranslation('c_url', 'ar', $this->now, ['seo_slug' => 'from-url']);
+
+    // A media library id: our URL is the CMS's URL, byte for byte.
+    expect($this->getJson('/api/v1/public/content/from-library')->assertOk()->json('cover.src'))->toBe($cmsUrl)
+        // The CMS's URL stored as an https picture passes the public-host check unchanged.
+        ->and($this->getJson('/api/v1/public/content/from-url')->assertOk()->json('cover.src'))->toBe($cmsUrl);
+})->with(['https://storage.ama8.uk', 'https://storage.ama8.uk/']);
