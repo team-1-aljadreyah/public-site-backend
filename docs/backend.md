@@ -89,6 +89,7 @@ filter can't be exploited by outsiders, and the server can keep a strict limit f
 | Auth | `X-Build-Token` on every read endpoint (all `GET /public/…`); not on `/health` or the forms (§1.1, §5) |
 | Rate limit | With the build token: none. Without: 30 requests/minute per IP in total, then `429` with `Retry-After`. |
 | Lists | `/public/content`, `/public/announcements` and `/public/videos` are paged: at most 200 per call, `{ …, page, perPage, total, pages }`; ask `?page=2`… until `page === pages`. Unknown query parameters, arrays and non-numbers are `422`. |
+| Languages | An item is in a language only if it is **available** in it (§2.4). `?lang=ar\|en\|ku\|syr` gives one language's view (§2.4); anything else for `lang` is `422`. Without `lang`, every language, as before. |
 
 **`L` (localized text):** always all four keys.
 
@@ -166,21 +167,47 @@ private file's location) and the CMS's public media address (`SITE_MEDIA_BASE_UR
 can still be `null` for an `https://` picture or an old upload without a size. Render the image when
 there is one, else the `art` drawing, else a neutral placeholder.
 
+### 2.4 Languages of an item
+
+An item is **available** in a language when it has a public translation with a title in it:
+approved (`status = approved`, published), or, while an approved translation is being re-edited, its
+last approved snapshot. A draft or a translation in review never counts, and neither does one whose
+title is empty. Arabic, the original, is always available when the item is public.
+
+- Every content item carries `languages: Lang[]` (in `ar, en, ku, syr` order), and `texts[lang]` is
+  `null` for every language not in it. Show an item **only** in its `languages`: never an item in
+  Arabic on another language's site. Every link to an item (menus, homepage slides and links,
+  committee and programme news) carries the same `languages`.
+- `?lang=` is accepted by `/public/content`, `/public/announcements`, `/public/videos`,
+  `/public/content/{slug}`, `/public/homepage`, `/public/menus`, `/public/committees` and
+  `/public/programme`. It must be exactly `ar`, `en`, `ku` or `syr` (no spaces, no other case, not
+  empty, not an array), or the answer is `422`.
+- With `lang`: lists hold only the items available in it, and `total`/`pages` count only those;
+  `/public/content/{slug}?lang=ku` is `404` when the item has no Kurdish; homepage slides and
+  content links, menu links (children too) and committee/programme news to items not available in
+  it are left out. Library videos aren't translated (their title is the CMS's one name), so they belong
+  to every language: `lang` changes nothing on `/public/videos`.
+- Homepage item blocks (ticker, latest news…) are already per language (`items[lang]`), with or
+  without `lang`.
+- `sitemap.xml` lists each item only under its languages, and its hreflang links only those versions.
+- A translation approved or withdrawn in the CMS changes the item's languages: the rebuild watcher
+  starts a new build (§1).
+
 ## 3. Endpoints
 
 All under `https://<api-host>/api/v1`. Read endpoints need `X-Build-Token`.
 
 | Endpoint | Returns |
 |---|---|
-| `GET /public/content[?type=&page=]` | every published item (news, activities, visits, statements, speeches, decisions, announcements, pages), no bodies, newest first, paged |
-| `GET /public/content/{slug}` | one item with its HTML bodies |
-| `GET /public/announcements[?page=]` | the announcements on the site now (inside their window), with `fields.level` and `fields.until` |
-| `GET /public/videos[?page=]` | library videos attached to **no** content item, whatever the item's status: a video linked to a draft, scheduled or expired item is never listed here (it comes with its item, only while the item is public), paged |
-| `GET /public/homepage` | the homepage blocks, in the CMS's order, resolved per language |
-| `GET /public/menus` | the live menus: `main`, `footer`, `social` |
+| `GET /public/content[?type=&page=&lang=]` | every published item (news, activities, visits, statements, speeches, decisions, announcements, pages), no bodies, newest first, paged |
+| `GET /public/content/{slug}[?lang=]` | one item with its HTML bodies; with `lang`, `404` unless it's available in that language |
+| `GET /public/announcements[?page=&lang=]` | the announcements on the site now (inside their window), with `fields.level` and `fields.until` |
+| `GET /public/videos[?page=&lang=]` | library videos attached to **no** content item, whatever the item's status: a video linked to a draft, scheduled or expired item is never listed here (it comes with its item, only while the item is public), paged |
+| `GET /public/homepage[?lang=]` | the homepage blocks, in the CMS's order, resolved per language |
+| `GET /public/menus[?lang=]` | the live menus: `main`, `footer`, `social` |
 | `GET /public/settings` | identity, contact, languages, maintenance, SEO defaults, redirects, social links (C102), categories, tags |
-| `GET /public/committees` | live committees |
-| `GET /public/programme` | live programme files, in the CMS's order |
+| `GET /public/committees[?lang=]` | live committees |
+| `GET /public/programme[?lang=]` | live programme files, in the CMS's order |
 | `GET /public/faq` | the published FAQ |
 | `GET /public/citizen-page` | the published citizen affairs page |
 | `GET /public/info-pages`, `GET /public/info-pages/{page}` | the other fixed pages: `media-kit`, `accessibility`, `biography`, and pages kept in this repo (`about`, `privacy`…) |
@@ -211,7 +238,8 @@ type ContentItem = {
   art: string | null;              // placeholder drawing (§2.3)
   cover: Image | null;             // the cover image (§2.3)
   photos: Image[];                 // the album after the cover, in order (CMS C100): public pictures only, at most 30
-  texts: Record<Lang, Texts | null>;   // ar always; others null when not public
+  texts: Record<Lang, Texts | null>;   // ar always; null for every language not in `languages`
+  languages: Lang[];               // the languages the item is available in (§2.4); ar always
   fields: Fields;                  // per type, below
   files: { name: string; kind: string | null; size: string | null; url: string }[];   // public files only (https url); private ones are left out
   video: Video | null;             // §3.3
@@ -227,7 +255,8 @@ type Fields =
   | {};
 ```
 
-`?type=` takes a `CmsType`; `?page=` a page number. Anything else: `422`. A decision's attached file is
+`?type=` takes a `CmsType`; `?page=` a page number; `?lang=` a `Lang` (§2.4: only the items available
+in it, counted in `total`/`pages`). Anything else: `422`. A decision's attached file is
 `files[0]` (name, size, `url`). The CMS stores `url` as `https://<storage>/public/…` for a public file
 and as its logged-in `/api/v1/media/{id}/download` path for a private one: only files on the public
 media host under `public/` are returned (§2.2). When an entry has a `mediaId`, the public-media view
@@ -236,7 +265,9 @@ public `url` is still stored. A private file is left out completely (not even it
 
 ### 3.2 `GET /public/content/{slug}` → `ContentItem` with `texts[lang].body`
 
-Unknown slug, or an item that isn't public: `404`. Related items are computed by the site from the list.
+Unknown slug, an item that isn't public, or (with `?lang=`) an item not available in that language:
+`404`. Related items are computed by the site from the list: keep only those whose `languages` include
+the page's language.
 
 ### 3.3 Videos: `Video`, and `GET /public/videos` → `{ videos: Video[], page, perPage, total, pages }`
 
@@ -275,7 +306,7 @@ type Video = {
 ```ts
 type Target =
   | { kind: "section"; href: string }                          // "/" for home, "/news", "/programme"…
-  | { kind: "content"; href: string; contentSlug: string }     // "/news/{slug}"; dropped if not public
+  | { kind: "content"; href: string; contentSlug: string; languages: Lang[] }   // "/news/{slug}"; dropped if not public (with ?lang: if not available in it)
   | { kind: "category"; href: null; categoryId: string }       // no category pages on the site yet
   | { kind: "url"; href: string };                             // https only, never YouTube
 
@@ -294,7 +325,7 @@ type Settings = {   // GET /public/settings
   categories: { id: string; parentId: string | null; order: number; active: boolean; name: L; slug: L }[]; // active only (and an active parent)
   tags: { id: string; name: L; slug: L }[];                                 // only tags on a public item
 };
-type Menus = { menus: { main: MenuItem[]; footer: MenuItem[]; social: MenuItem[] } };   // GET /public/menus; live versions; [] until published
+type Menus = { menus: { main: MenuItem[]; footer: MenuItem[]; social: MenuItem[] } };   // GET /public/menus[?lang=]; live versions; [] until published
 ```
 
 - An **empty label hides a menu item in that language** (`label[lang]` `null`, or `""` for Arabic);
@@ -311,7 +342,7 @@ documents, citizenBand, newsletter`). A disabled block or one outside its dates 
 
 ```ts
 type Block =
-  | { id: string; kind: "hero"; title: L; welcome: L | null; slides: { slug: string; art: string | null; image: Image | null }[] }
+  | { id: string; kind: "hero"; title: L; welcome: L | null; slides: { slug: string; languages: Lang[]; art: string | null; image: Image | null }[] }
   | { id: string; kind: "ticker" | "announcements" | "latestNews" | "documents" | "highlights"; title: L; items: Record<Lang, string[]> }
   | { id: string; kind: "quickCards" | "quickLinks"; title: L; links: ({ id: string; label: L; text: L } & Target)[] }
   | { id: string; kind: "citizenBand"; title: L };
@@ -321,6 +352,7 @@ type Block =
   the newest items public in that language of the block's types (and category with its
   sub-categories), at most the block's count; content slugs.
 - A block shows in a language only with a title in it (`title[lang]` not `null`; Arabic not `""`).
+- With `?lang=`, slides and content links to items not available in that language are left out (§2.4).
 - The hero's slide 1 is `title` + `welcome`; slides 2–3 are the two newest news, chosen by the site
   (`slides` is v1 only and `[]` on v2).
 
@@ -342,7 +374,9 @@ Only the version the editor-in-chief approved. Email is never returned.
 
 ```ts
 type Committee = { id: string; slug: string; status: "active" | "done"; formed: string; art: string | null; image: Image | null;
-  name: L; task: L; duties: L[]; members: L[] /* job titles only */; news: string[] /* public content slugs */ };
+  name: L; task: L; duties: L[]; members: L[] /* job titles only */;
+  news: string[] /* public content slugs */; newsLinks: { slug: string; languages: Lang[] }[] /* the same items, with their languages */ };
+// With ?lang=, news and newsLinks keep only items available in that language (§2.4).
 ```
 
 ### 3.8 `GET /public/programme` → `{ files: ProgrammeFile[] }`
@@ -351,7 +385,8 @@ type Committee = { id: string; slug: string; status: "active" | "done"; formed: 
 type ProgrammeFile = { id: string; slug: string | null;
   icon: "services" | "digital" | "economy" | "admin" | "health" | "education" | "security" | "energy" | null;
   stage: "planning" | "underway" | "delivered" | null; title: L; goal: L; steps: L[];
-  committee: string | null /* a live committee's slug */; news: string[] };
+  committee: string | null /* a live committee's slug */; news: string[]; newsLinks: { slug: string; languages: Lang[] }[] };
+// news/newsLinks as for committees (§3.7), ?lang= too.
 ```
 
 ### 3.9 Fixed pages: `/public/faq`, `/public/citizen-page`, `GET /public/info-pages` → `{ pages: string[] }`, `GET /public/info-pages/{page}`

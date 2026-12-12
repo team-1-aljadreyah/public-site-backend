@@ -33,6 +33,8 @@ final class ContentPresenter
             // The album after the cover (CMS C100), in order; [] until the CMS stores albums and the media view exists.
             'photos' => $r['photos'],
             'texts' => self::texts($r, false),
+            // The languages the item is available in (Arabic always): the site shows it only in these.
+            'languages' => $r['languages'],
             'fields' => (object) $r['fields'],
             'files' => $r['files'],
             'video' => $r['videoId'] !== null ? ($videos[$r['videoId']] ?? null) : null,

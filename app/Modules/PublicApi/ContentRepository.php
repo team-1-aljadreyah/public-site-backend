@@ -24,8 +24,12 @@ use Throwable;
  * - many(): the given items with texts but WITHOUT bodies (one page of a list).
  * - bySlug(): a single item with bodies (detail page).
  *
+ * An item is available in a language when that translation is public (approved, or the live
+ * snapshot while it is re-edited) AND has a title. Arabic, the original, always is. A language the
+ * item isn't available in has texts[lang] = null and is missing from `languages`.
+ *
  * Record (internal, not the API shape):
- *   id, slug, type, section, categoryId, art, videoId, date, updated, fields, files,
+ *   id, slug, type, section, categoryId, art, videoId, date, updated, fields, files, languages,
  *   texts: { lang: { title, summary, body?, seoTitle, seoDescription } | null },
  *   tags: [id], people: [{ id, role }]
  */
@@ -65,6 +69,23 @@ final class ContentRepository
     }
 
     /**
+     * A link to a content item, for menus, homepage, committees and programme files: its slug and
+     * the languages it is available in. Null when the item isn't public, or (with $lang) isn't
+     * available in that language.
+     *
+     * @return array{slug: string, languages: list<string>}|null
+     */
+    public function link(string $id, CarbonInterface $now, ?string $lang = null): ?array
+    {
+        $r = $this->index($now)[$id] ?? null;
+        if ($r === null || ($lang !== null && ! in_array($lang, $r['langs'], true))) {
+            return null;
+        }
+
+        return ['slug' => $r['slug'], 'languages' => $r['langs']];
+    }
+
+    /**
      * @param  list<string>  $ids
      * @return array<string, array<string, mixed>> id => record (no bodies), newest first
      */
@@ -95,8 +116,13 @@ final class ContentRepository
             $slugs[$r->content_id]['ar'] = is_string($r->seo_slug) ? $r->seo_slug : null;
         }
         $langs = [];
-        foreach (V::translations($now)->get($this->translationColumns(['content_id', 'lang', 'seo_slug'])) as $r) {
+        foreach (V::translations($now)->get($this->translationColumns(['content_id', 'lang', 'seo_slug', 'title'])) as $r) {
             try {
+                // A public translation without a title doesn't count: the item isn't in that language.
+                $title = V::usesSnapshot($r) ? ($this->snapshot($r)['title'] ?? null) : $r->title;
+                if (! is_string($title) || trim($title) === '') {
+                    continue;
+                }
                 if ($r->lang === 'en') {
                     // While a public English translation is re-edited (v2), its live slug is the snapshot's.
                     $slug = V::usesSnapshot($r) ? ($this->snapshot($r)['seo']['slug'] ?? null) : $r->seo_slug;
@@ -216,7 +242,8 @@ final class ContentRepository
                 $byLang = [];
                 foreach (Text::LANGS as $lang) {
                     $row = $texts[$id][$lang] ?? null;
-                    $byLang[$lang] = $row === null ? null : $this->texts($row, $withBody);
+                    // Only the languages the item is available in (a public translation with a title).
+                    $byLang[$lang] = ($row === null || ! in_array($lang, $index[$id]['langs'], true)) ? null : $this->texts($row, $withBody);
                 }
 
                 $records[$id] = [
@@ -237,6 +264,7 @@ final class ContentRepository
                     'fields' => Fields::for($item->type, (array) Text::json($item->fields_json, []), $item->expire_at),
                     'files' => $this->files(Text::json($item->files_json, [])),
                     'texts' => $byLang,
+                    'languages' => $index[$id]['langs'],
                     'tags' => $tags[$id] ?? [],
                     'people' => $people[$id] ?? [],
                 ];

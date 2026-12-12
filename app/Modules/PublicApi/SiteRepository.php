@@ -27,11 +27,13 @@ final class SiteRepository
 
     /**
      * Links the CMS can point at (menus, homepage links) → site paths without the /{lang} prefix.
-     * A link to content that isn't visible is dropped; a category has no page on the site yet (href null).
+     * A link to content that isn't visible (or, with $lang, isn't available in that language) is
+     * dropped; a content link carries the languages its item is available in. A category has no page
+     * on the site yet (href null).
      *
-     * @return array{kind: string, href: ?string, contentSlug?: string, categoryId?: string}|null
+     * @return array{kind: string, href: ?string, contentSlug?: string, languages?: list<string>, categoryId?: string}|null
      */
-    public function resolveTarget(array $target, CarbonInterface $now): ?array
+    public function resolveTarget(array $target, CarbonInterface $now, ?string $lang = null): ?array
     {
         $kind = Text::str($target['kind'] ?? '');
 
@@ -40,37 +42,41 @@ final class SiteRepository
             'section' => in_array($section = Text::str($target['section'] ?? ''), self::SECTIONS, true)
                 ? ['kind' => 'section', 'href' => $section === 'home' ? '/' : '/'.$section]
                 : null,
-            'content' => ($slug = $this->content->slugs($now)[Text::str($target['id'] ?? '')] ?? null) !== null
-                ? ['kind' => 'content', 'href' => '/news/'.$slug, 'contentSlug' => $slug]
+            'content' => ($link = $this->content->link(Text::str($target['id'] ?? ''), $now, $lang)) !== null
+                ? ['kind' => 'content', 'href' => '/news/'.$link['slug'], 'contentSlug' => $link['slug'], 'languages' => $link['languages']]
                 : null,
             'category' => ($cat = Safe::name($target['id'] ?? null)) !== null ? ['kind' => 'category', 'href' => null, 'categoryId' => $cat] : null,
             default => null,
         };
     }
 
-    /** @return array{main: list<array>, footer: list<array>, social: list<array>} */
-    public function menus(CarbonInterface $now): array
+    /**
+     * The live menus; with $lang, links to items not available in that language are left out.
+     *
+     * @return array{main: list<array>, footer: list<array>, social: list<array>}
+     */
+    public function menus(CarbonInterface $now, ?string $lang = null): array
     {
         $out = ['main' => [], 'footer' => [], 'social' => []];
         foreach (V::liveMenus()->get(['menu_key', 'snapshot_json']) as $row) {
             if (array_key_exists($row->menu_key, $out)) {
-                $out[$row->menu_key] = $this->menuItems((array) Text::json($row->snapshot_json, []), $now);
+                $out[$row->menu_key] = $this->menuItems((array) Text::json($row->snapshot_json, []), $now, $lang);
             }
         }
 
         return $out;
     }
 
-    private function menuItems(array $items, CarbonInterface $now): array
+    private function menuItems(array $items, CarbonInterface $now, ?string $lang): array
     {
         $out = [];
         foreach ($items as $item) {
             if (! is_array($item)) {
                 continue;
             }
-            $target = $this->resolveTarget((array) ($item['target'] ?? []), $now);
+            $target = $this->resolveTarget((array) ($item['target'] ?? []), $now, $lang);
             if ($target === null) {
-                continue; // unknown target or unpublished content: leave it out
+                continue; // unknown target, unpublished content, or content not in this language: leave it out
             }
             $node = [
                 'id' => Text::str($item['id'] ?? ''),
@@ -81,7 +87,7 @@ final class SiteRepository
                 $node['platform'] = $item['platform'];
             }
             if (! empty($item['children']) && is_array($item['children'])) {
-                $node['children'] = $this->menuItems($item['children'], $now);
+                $node['children'] = $this->menuItems($item['children'], $now, $lang);
             }
             $out[] = $node;
         }
@@ -220,8 +226,11 @@ final class SiteRepository
         return $out;
     }
 
-    /** Live committees; linked news keeps only items that are still visible. */
-    public function committees(CarbonInterface $now): array
+    /**
+     * Live committees; linked news keeps only items that are still visible (with $lang: available in
+     * that language). `news` = their slugs, `newsLinks` = { slug, languages } for each.
+     */
+    public function committees(CarbonInterface $now, ?string $lang = null): array
     {
         $db = V::db();
         $versions = V::liveCommittees()->get(['id', 'committee_id', 'slug', 'status', 'formed_date', 'art'])->keyBy('id');
@@ -242,11 +251,10 @@ final class SiteRepository
                 $lists[$table][$r->version_id][] = Text::fromColumns($r, $prefix);
             }
         }
-        $slugs = $this->content->slugs($now);
         $news = [];
         foreach ($db->table('committee_news')->whereIn('version_id', $ids)->orderBy('sort_order')->get(['version_id', 'content_id']) as $r) {
-            if (isset($slugs[$r->content_id])) {
-                $news[$r->version_id][] = $slugs[$r->content_id];
+            if (($link = $this->content->link((string) $r->content_id, $now, $lang)) !== null) {
+                $news[$r->version_id][] = $link;
             }
         }
 
@@ -263,7 +271,8 @@ final class SiteRepository
                 'task' => Text::l($texts[$v->id]['task'] ?? []),
                 'duties' => $lists['committee_duties'][$v->id] ?? [],
                 'members' => $lists['committee_members'][$v->id] ?? [],
-                'news' => $news[$v->id] ?? [],
+                'news' => array_column($news[$v->id] ?? [], 'slug'),
+                'newsLinks' => $news[$v->id] ?? [],
             ])->values()->all();
     }
 }

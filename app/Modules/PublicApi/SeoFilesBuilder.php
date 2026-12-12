@@ -402,12 +402,9 @@ final class SeoFilesBuilder
      */
     private function availableItemLanguages(array $record, array $enabledLangs, string $defaultLang): array
     {
-        $available = [];
-        foreach ($enabledLangs as $lang) {
-            if (($record['texts'][$lang] ?? null) !== null) {
-                $available[] = $lang;
-            }
-        }
+        // Only the languages the item is available in (a public translation with a title; Arabic always),
+        // so each language's sitemap lists only its own items and hreflang links only those versions.
+        $available = array_values(array_intersect($enabledLangs, (array) ($record['languages'] ?? ['ar'])));
 
         return $available !== [] ? $available : [$defaultLang];
     }

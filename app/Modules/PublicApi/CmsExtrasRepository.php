@@ -253,8 +253,13 @@ final class CmsExtrasRepository
 
     // ------------------------------------------------------------------ programme
 
-    /** @return list<array<string, mixed>> live programme files, in the CMS's order */
-    public function programme(CarbonInterface $now): array
+    /**
+     * Live programme files, in the CMS's order. Linked news: visible items only (with $lang: available
+     * in that language); `news` = their slugs, `newsLinks` = { slug, languages } for each.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function programme(CarbonInterface $now, ?string $lang = null): array
     {
         if (! $this->features->programme()) {
             return [];
@@ -283,11 +288,10 @@ final class CmsExtrasRepository
             ->get(['version_id', 'text_ar', 'text_en', 'text_ku', 'text_syr']) as $r) {
             $steps[$r->version_id][] = Text::fromColumns($r, 'text');
         }
-        $slugs = $this->content->slugs($now);
         $news = [];
         foreach ($db->table('programme_file_news')->whereIn('version_id', $ids)->orderBy('sort_order')->get(['version_id', 'content_id']) as $r) {
-            if (isset($slugs[$r->content_id])) {
-                $news[$r->version_id][] = $slugs[$r->content_id];
+            if (($link = $this->content->link((string) $r->content_id, $now, $lang)) !== null) {
+                $news[$r->version_id][] = $link;
             }
         }
         // A linked committee only if it is live, by its public slug.
@@ -306,7 +310,8 @@ final class CmsExtrasRepository
                 'goal' => Text::l($texts[$v->id]['goal'] ?? []),
                 'steps' => $steps[$v->id] ?? [],
                 'committee' => $v->committee_id !== null ? ($committees[$v->committee_id] ?? null) : null,
-                'news' => $news[$v->id] ?? [],
+                'news' => array_column($news[$v->id] ?? [], 'slug'),
+                'newsLinks' => $news[$v->id] ?? [],
             ];
         }
 

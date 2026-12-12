@@ -19,8 +19,11 @@ use Carbon\CarbonInterface;
  *   picked items public in that language, in order, then the newest items public in that language
  *   of the block's source types (and category, with its sub-categories); at most the block's count.
  *   No duplicates. A block with an empty title in a language isn't shown in it (title[lang] null).
- * - hero: its welcome text (v2, config_json) and its slides whose content is visible (v1).
+ * - hero: its welcome text (v2, config_json) and its slides whose content is visible (v1), each with
+ *   the languages its item is available in.
  * - quickCards/quickLinks: links with resolved targets. citizenBand: title only.
+ * - With $lang (one language's view): slides and content links not available in it are left out.
+ *   Item blocks are already per language.
  * - newsletter: never shown (the site has no newsletter sign-up any more).
  */
 final class HomepageResolver
@@ -33,7 +36,7 @@ final class HomepageResolver
     ) {}
 
     /** @return list<array<string, mixed>> */
-    public function blocks(CarbonInterface $now): array
+    public function blocks(CarbonInterface $now, ?string $lang = null): array
     {
         $db = V::db();
         $blocks = V::liveHomepageBlocks()->orderBy('homepage_blocks.sort_order')->get([
@@ -70,10 +73,10 @@ final class HomepageResolver
                 $types = (array) Text::json($b->source_types_json, []);
                 $cats = $b->source_category_id ? [$b->source_category_id, ...($children[$b->source_category_id] ?? [])] : null;
                 $block['items'] = [];
-                foreach (Text::LANGS as $lang) {
+                foreach (Text::LANGS as $l) {
                     $picked = [];
                     foreach ($items[$b->id]['picked'] ?? [] as $row) {
-                        if (isset($slugs[$row->content_id]) && in_array($lang, $records[$row->content_id]['langs'], true)) {
+                        if (isset($slugs[$row->content_id]) && in_array($l, $records[$row->content_id]['langs'], true)) {
                             $picked[$row->content_id] = $slugs[$row->content_id];
                         }
                     }
@@ -81,12 +84,12 @@ final class HomepageResolver
                         if (count($picked) >= $count) {
                             break;
                         }
-                        if (! isset($picked[$id]) && in_array($lang, $r['langs'], true) && in_array($r['type'], $types, true)
+                        if (! isset($picked[$id]) && in_array($l, $r['langs'], true) && in_array($r['type'], $types, true)
                             && ($cats === null || in_array($r['categoryId'], $cats, true))) {
                             $picked[$id] = $r['slug'];
                         }
                     }
-                    $block['items'][$lang] = array_values(array_slice($picked, 0, $count));
+                    $block['items'][$l] = array_values(array_slice($picked, 0, $count));
                 }
             } elseif ($b->kind === 'hero') {
                 $config = (array) Text::json($b->config_json, []);
@@ -94,15 +97,15 @@ final class HomepageResolver
                 $block['welcome'] = ($welcome !== null && $welcome['ar'] !== '') ? $welcome : null;
                 $block['slides'] = [];
                 foreach ($items[$b->id]['slide'] ?? [] as $row) {
-                    if (isset($slugs[$row->content_id])) {
-                        $block['slides'][] = ['slug' => $slugs[$row->content_id], ...Media::ref($row->art)];
+                    if (($link = $this->content->link((string) $row->content_id, $now, $lang)) !== null) {
+                        $block['slides'][] = [...$link, ...Media::ref($row->art)];
                     }
                 }
             } elseif (in_array($b->kind, ['quickCards', 'quickLinks'], true)) {
                 $block['links'] = [];
                 foreach ($items[$b->id]['link'] ?? [] as $row) {
                     $link = (array) Text::json($row->payload_json, []);
-                    $target = $this->site->resolveTarget((array) ($link['target'] ?? []), $now);
+                    $target = $this->site->resolveTarget((array) ($link['target'] ?? []), $now, $lang);
                     if ($target !== null) {
                         $block['links'][] = [
                             'id' => Text::str($link['id'] ?? ''),

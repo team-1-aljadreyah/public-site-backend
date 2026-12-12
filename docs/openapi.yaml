@@ -46,6 +46,12 @@ components:
       in: query
       required: false
       schema: { type: integer, minimum: 1, maximum: 100000, default: 1 }
+    lang:
+      name: lang
+      in: query
+      required: false
+      description: One language's view. Exactly ar, en, ku or syr; anything else (another value, an empty value, spaces, an array) is 422. Without it, every language as before.
+      schema: { type: string, enum: [ar, en, ku, syr] }
   headers:
     RetryAfter:
       schema: { type: integer }
@@ -192,9 +198,20 @@ components:
           type: object
           additionalProperties: { oneOf: [{ type: array, items: { $ref: '#/components/schemas/Cue' } }, { type: 'null' }] }
         transcript: { $ref: '#/components/schemas/L' }
+    Lang: { type: string, enum: [ar, en, ku, syr] }
+    Languages:
+      type: array
+      description: The languages the item is available in (a public translation with a title; Arabic always). The site shows the item only in these.
+      items: { $ref: '#/components/schemas/Lang' }
+    ContentLink:
+      type: object
+      required: [slug, languages]
+      properties:
+        slug: { type: string }
+        languages: { $ref: '#/components/schemas/Languages' }
     ContentItem:
       type: object
-      required: [id, slug, type, section, publishAt, texts]
+      required: [id, slug, type, section, publishAt, texts, languages]
       properties:
         id: { type: string }
         slug: { type: string }
@@ -215,6 +232,8 @@ components:
             en: { oneOf: [{ $ref: '#/components/schemas/Texts' }, { type: 'null' }] }
             ku: { oneOf: [{ $ref: '#/components/schemas/Texts' }, { type: 'null' }] }
             syr: { oneOf: [{ $ref: '#/components/schemas/Texts' }, { type: 'null' }] }
+          description: null for every language the item isn't available in.
+        languages: { $ref: '#/components/schemas/Languages' }
         fields:
           type: object
           description: 'visit: { place: L, party: L }; decision: { doc: { no, kind, issued } }; announcement: { level, until }.'
@@ -242,6 +261,7 @@ components:
         kind: { type: string, enum: [section, content, category, url] }
         href: { type: [string, 'null'], description: A site path or an https URL; null for category links. }
         contentSlug: { type: string }
+        languages: { $ref: '#/components/schemas/Languages' }
         categoryId: { type: string }
         platform: { type: string, enum: [facebook, x, instagram, tiktok, threads, telegram] }
         children: { type: array, items: { $ref: '#/components/schemas/MenuItem' } }
@@ -291,8 +311,10 @@ paths:
   /public/content:
     get:
       summary: Every published item (news, activities, visits, statements, speeches, decisions, announcements, pages), newest first, no bodies
+      description: With lang, only the items available in that language; page, total and pages count only those.
       parameters:
         - { $ref: '#/components/parameters/page' }
+        - { $ref: '#/components/parameters/lang' }
         - name: type
           in: query
           schema: { type: string, enum: [news, activity, visit, statement, speech, decision, announcement, page] }
@@ -303,7 +325,9 @@ paths:
   /public/content/{slug}:
     get:
       summary: One published item, with its HTML bodies
+      description: With lang, 404 unless the item is available in that language.
       parameters:
+        - { $ref: '#/components/parameters/lang' }
         - name: slug
           in: path
           required: true
@@ -312,19 +336,25 @@ paths:
         '200': { description: Item, content: { application/json: { schema: { $ref: '#/components/schemas/ContentItem' } } } }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Validation' }
   /public/announcements:
     get:
       summary: Announcements on the site now (inside their publish/expire window)
+      description: With lang, only those available in that language; totals count only those.
       parameters:
         - { $ref: '#/components/parameters/page' }
+        - { $ref: '#/components/parameters/lang' }
       responses:
         '200': { description: One page of announcements, content: { application/json: { schema: { $ref: '#/components/schemas/ContentPage' } } } }
         '401': { $ref: '#/components/responses/Unauthenticated' }
+        '422': { $ref: '#/components/responses/Validation' }
   /public/videos:
     get:
       summary: Library videos attached to no content item at all, whatever the item's status (an attached video comes with its item, only while the item is public)
+      description: lang is accepted and checked like on every list, but changes nothing. A library video isn't translated (its title is the CMS's one name), so it belongs to every language.
       parameters:
         - { $ref: '#/components/parameters/page' }
+        - { $ref: '#/components/parameters/lang' }
       responses:
         '200':
           description: One page of videos
@@ -337,15 +367,23 @@ paths:
                     properties:
                       videos: { type: array, items: { $ref: '#/components/schemas/Video' } }
         '401': { $ref: '#/components/responses/Unauthenticated' }
+        '422': { $ref: '#/components/responses/Validation' }
   /public/homepage:
     get:
       summary: Live homepage blocks in the CMS's order; item blocks per language
+      description: Item blocks are per language (items[lang]). Hero slides and content links carry languages. With lang, slides and content links to items not available in that language are left out.
+      parameters:
+        - { $ref: '#/components/parameters/lang' }
       responses:
         '200': { description: Blocks, content: { application/json: { schema: { type: object, properties: { blocks: { type: array, items: { type: object } } } } } } }
         '401': { $ref: '#/components/responses/Unauthenticated' }
+        '422': { $ref: '#/components/responses/Validation' }
   /public/menus:
     get:
       summary: Live menus (main, footer, social)
+      description: A content link carries languages. With lang, links to items not available in that language are left out (children included).
+      parameters:
+        - { $ref: '#/components/parameters/lang' }
       responses:
         '200':
           description: Menus
@@ -361,6 +399,7 @@ paths:
                       footer: { type: array, items: { $ref: '#/components/schemas/MenuItem' } }
                       social: { type: array, items: { $ref: '#/components/schemas/MenuItem' } }
         '401': { $ref: '#/components/responses/Unauthenticated' }
+        '422': { $ref: '#/components/responses/Validation' }
   /public/settings:
     get:
       summary: Identity, contact, languages, maintenance, SEO defaults, redirects, social links (C102), categories, tags
@@ -370,15 +409,23 @@ paths:
   /public/committees:
     get:
       summary: Live committees
+      description: news = slugs of the linked public items; newsLinks = the same as ContentLink (slug + languages). With lang, only items available in that language.
+      parameters:
+        - { $ref: '#/components/parameters/lang' }
       responses:
         '200': { description: Committees, content: { application/json: { schema: { type: object, properties: { committees: { type: array, items: { type: object } } } } } } }
         '401': { $ref: '#/components/responses/Unauthenticated' }
+        '422': { $ref: '#/components/responses/Validation' }
   /public/programme:
     get:
       summary: Live programme files in the CMS's order
+      description: news = slugs of the linked public items; newsLinks = the same as ContentLink (slug + languages). With lang, only items available in that language.
+      parameters:
+        - { $ref: '#/components/parameters/lang' }
       responses:
         '200': { description: Programme, content: { application/json: { schema: { type: object, properties: { files: { type: array, items: { type: object } } } } } } }
         '401': { $ref: '#/components/responses/Unauthenticated' }
+        '422': { $ref: '#/components/responses/Validation' }
   /public/faq:
     get:
       summary: The published FAQ

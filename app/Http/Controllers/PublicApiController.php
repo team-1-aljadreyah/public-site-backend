@@ -50,32 +50,38 @@ class PublicApiController extends Controller
         ]);
     }
 
-    public function menus(): JsonResponse
+    /** With ?lang: that language's menus (links to items not available in it are left out). */
+    public function menus(Request $request): JsonResponse
     {
-        return response()->json(['menus' => $this->site->menus(now())]);
+        return response()->json(['menus' => $this->site->menus(now(), $this->langQuery($request))]);
     }
 
     /** Lists are paged so no request can return or load an unbounded amount of data. */
     public const PER_PAGE = 200;
 
+    /** The only values of ?lang (anything else, an empty value or an array: 422). */
+    private const LANG_RULE = ['sometimes', 'required', 'string', 'in:ar,en,ku,syr'];
+
     public function contentIndex(Request $request): JsonResponse
     {
-        ['type' => $type, 'page' => $page] = $this->listQuery($request, ['type' => ['nullable', 'string', 'in:'.implode(',', array_keys(ContentRepository::SECTIONS))]]);
+        ['type' => $type, 'page' => $page, 'lang' => $lang] = $this->listQuery($request, ['type' => ['nullable', 'string', 'in:'.implode(',', array_keys(ContentRepository::SECTIONS))]]);
 
-        return $this->contentList($type, $page);
+        return $this->contentList($type, $page, $lang);
     }
 
     /** GET /public/announcements: the announcements on the site now (inside their publish/expire window). */
     public function announcements(Request $request): JsonResponse
     {
-        ['page' => $page] = $this->listQuery($request);
+        ['page' => $page, 'lang' => $lang] = $this->listQuery($request);
 
-        return $this->contentList('announcement', $page);
+        return $this->contentList('announcement', $page, $lang);
     }
 
-    private function contentList(?string $type, int $page): JsonResponse
+    /** With $lang, only items available in that language; paging and totals count only those. */
+    private function contentList(?string $type, int $page, ?string $lang): JsonResponse
     {
-        $ids = array_keys(array_filter($this->content->index(now()), static fn (array $r): bool => $type === null || $r['type'] === $type));
+        $ids = array_keys(array_filter($this->content->index(now()), static fn (array $r): bool => ($type === null || $r['type'] === $type)
+            && ($lang === null || in_array($lang, $r['langs'], true))));
         [$pageIds, $meta] = $this->paginate($ids, $page);
         $records = $this->content->many($pageIds, now());
         $videos = $this->videos->byIds(array_column($records, 'videoId'));
@@ -86,9 +92,14 @@ class PublicApiController extends Controller
         ]);
     }
 
-    public function contentShow(string $slug): JsonResponse
+    /** With ?lang: 404 unless the item is available in that language. */
+    public function contentShow(Request $request, string $slug): JsonResponse
     {
+        $lang = $this->langQuery($request);
         $record = $this->content->bySlug($slug, now()) ?? throw ApiException::notFound('Content');
+        if ($lang !== null && ! in_array($lang, $record['languages'], true)) {
+            throw ApiException::notFound('Content');
+        }
         $video = $record['videoId'] !== null ? ($this->videos->byIds([$record['videoId']])[$record['videoId']] ?? null) : null;
 
         return response()->json(ContentPresenter::full($record, $video));
@@ -99,6 +110,8 @@ class PublicApiController extends Controller
      * attached to any item, whatever the item's status (draft, scheduled, expired), is left out: it
      * appears with its item in /public/content when, and only while, the item is public.
      * If the attached videos can't be known (views mode without public_site_video_links), none is listed.
+     * ?lang is accepted (and checked) like on every list, but changes nothing: a library video isn't
+     * translated (its title is the CMS's one name), so it belongs to every language.
      */
     public function videos(Request $request): JsonResponse
     {
@@ -117,20 +130,45 @@ class PublicApiController extends Controller
     }
 
     /**
-     * Validates list query strings: only the given keys plus page; arrays and junk are 422.
+     * Validates list query strings: only the given keys plus page and lang; arrays and junk are 422.
      *
      * @param  array<string, list<string>>  $extra
-     * @return array{type: ?string, page: int}
+     * @return array{type: ?string, page: int, lang: ?string}
      */
     private function listQuery(Request $request, array $extra = []): array
     {
-        $unknown = array_diff(array_keys($request->query()), ['page', ...array_keys($extra)]);
+        $unknown = array_diff(array_keys($request->query()), ['page', 'lang', ...array_keys($extra)]);
         if ($unknown !== []) {
             throw ApiException::validation('Unknown query parameter.', [(string) reset($unknown) => 'unknown']);
         }
-        $data = $request->validate([...$extra, 'page' => ['nullable', 'integer', 'min:1', 'max:100000']]);
+        $data = $request->validate([...$extra, 'page' => ['nullable', 'integer', 'min:1', 'max:100000'], 'lang' => self::LANG_RULE]);
 
-        return ['type' => $data['type'] ?? null, 'page' => (int) ($data['page'] ?? 1)];
+        return ['type' => $data['type'] ?? null, 'page' => (int) ($data['page'] ?? 1), 'lang' => self::exactLang($request, $data['lang'] ?? null)];
+    }
+
+    /** Endpoints whose only query parameter is ?lang (ar, en, ku, syr); anything else is 422. */
+    private function langQuery(Request $request): ?string
+    {
+        $unknown = array_diff(array_keys($request->query()), ['lang']);
+        if ($unknown !== []) {
+            throw ApiException::validation('Unknown query parameter.', [(string) reset($unknown) => 'unknown']);
+        }
+
+        return self::exactLang($request, $request->validate(['lang' => self::LANG_RULE])['lang'] ?? null);
+    }
+
+    /**
+     * Laravel trims query values before validation (" ku", "ku\0" become "ku"): ?lang must be exactly
+     * one of the four values as sent, so the raw query string is checked too.
+     */
+    private static function exactLang(Request $request, ?string $lang): ?string
+    {
+        parse_str((string) $request->server('QUERY_STRING', ''), $raw);
+        if (array_key_exists('lang', $raw) && $raw['lang'] !== $lang) {
+            throw ApiException::validation('Validation failed.', ['lang' => 'invalid']);
+        }
+
+        return $lang;
     }
 
     /**
@@ -156,14 +194,14 @@ class PublicApiController extends Controller
         return response()->json(['people' => $this->site->people()]);
     }
 
-    public function committees(): JsonResponse
+    public function committees(Request $request): JsonResponse
     {
-        return response()->json(['committees' => $this->site->committees(now())]);
+        return response()->json(['committees' => $this->site->committees(now(), $this->langQuery($request))]);
     }
 
-    public function homepage(HomepageResolver $homepage): JsonResponse
+    public function homepage(Request $request, HomepageResolver $homepage): JsonResponse
     {
-        return response()->json(['blocks' => $homepage->blocks(now())]);
+        return response()->json(['blocks' => $homepage->blocks(now(), $this->langQuery($request))]);
     }
 
     public function file(string $name): JsonResponse
@@ -194,9 +232,9 @@ class PublicApiController extends Controller
         return $this->site->biography(is_string($code) ? $code : null);
     }
 
-    public function programme(): JsonResponse
+    public function programme(Request $request): JsonResponse
     {
-        return response()->json(['files' => $this->extras->programme(now())]);
+        return response()->json(['files' => $this->extras->programme(now(), $this->langQuery($request))]);
     }
 
     /** Served at their own paths (/public/faq, /public/citizen-page), not under /public/info-pages. */

@@ -247,7 +247,7 @@ it('resolves the live homepage: windows, picks, fill by type and category, and l
     $blocks = collect($this->getJson('/api/v1/public/homepage')->assertOk()->json('blocks'))->keyBy('id');
 
     expect($blocks->keys()->all())->toBe(['b1', 'b4', 'b3', 'b2'])   // b5 starts tomorrow, b8 newsletter (removed)
-        ->and($blocks['b1']['slides'])->toBe([['slug' => 'c-visit', 'art' => 'river', 'image' => null]])
+        ->and($blocks['b1']['slides'])->toBe([['slug' => 'c-visit', 'languages' => ['ar'], 'art' => 'river', 'image' => null]])
         ->and($blocks['b4']['items']['ar'])->toBe(['c-dec', 'periodic-meeting', 'c-visit'])
         ->and($blocks['b4']['items']['en'])->toBe(['periodic-meeting'])  // only items public in English
         ->and($blocks['b3']['items']['ar'])->toBe(['periodic-meeting'])  // news in cat_media or its sub-category
