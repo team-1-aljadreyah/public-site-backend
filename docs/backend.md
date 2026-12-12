@@ -185,8 +185,8 @@ title is empty. Arabic, the original, is always available when the item is publi
 - With `lang`: lists hold only the items available in it, and `total`/`pages` count only those;
   `/public/content/{slug}?lang=ku` is `404` when the item has no Kurdish; homepage slides and
   content links, menu links (children too) and committee/programme news to items not available in
-  it are left out. Library videos aren't translated (their title is the CMS's one name), so they belong
-  to every language: `lang` changes nothing on `/public/videos`.
+  it are left out. `/public/videos?lang=` lists only videos with a public title in that language
+  (§3.3): today Arabic only.
 - Homepage item blocks (ticker, latest news…) are already per language (`items[lang]`), with or
   without `lang`.
 - `sitemap.xml` lists each item only under its languages, and its hreflang links only those versions.
@@ -275,7 +275,9 @@ the page's language.
 type Cue = { from: number; to: number; text: string };   // seconds; text is plain text
 type Video = {
   id: string;                                 // media library id
-  title: L;                                   // the video's name in the CMS library: one text, served as ar (en/ku/syr null)
+  title: L;                                   // per language: approved titles only (below); null where none
+  description: L;                             // per language, plain text (line breaks kept); null where none (always, today)
+  languages: Lang[];                          // the languages it has a title in; the site shows it only in these
   platform: "rumble" | "facebook";
   url: string;                                // rumble: the page (or embed) link; facebook: https://www.facebook.com/…
   embedUrl: string | null;                    // rumble only: https://rumble.com/embed/<id>/
@@ -286,6 +288,26 @@ type Video = {
   transcript: L;
 };
 ```
+
+**Titles and languages.** A video is available in the languages it has a public title in:
+
+- **Today** the CMS has one name per video (`media_assets.original_filename`). It is served as the
+  Arabic title only, so a named video has `languages: ["ar"]` and an unnamed one `[]`; `description`
+  is all `null`.
+- **Per-language titles (proposed to the CMS, not in it yet).** A table
+  `media_video_translations (media_id, lang, title, description, status)`, one row per video and
+  language, `status = 'approved'` when public (like content translations). This API reads it only
+  through the view `public_site_video_texts` (approved rows of public videos only; drafts, reviews and
+  private videos never reach our database user), created by `php artisan site:grants-sql --schema=v4`
+  once the table exists. Then each language counts only with an approved, non-empty title; Arabic
+  without an approved Arabic title falls back to the single name. `php artisan site:check-cms-schema`
+  says whether the view is there ("Per-language video titles: on" / "not yet"). JSON columns
+  (`title_json`) would have no approval status, so a table is proposed. If the CMS names it
+  differently, only the view's SQL (`CmsTables::videoTextsViewSql`) changes, not the API.
+- `/public/videos?lang=xx`: only videos with a title in `xx` (`total`/`pages` count only those).
+  Without `lang`: every video, as before. A video attached to an item comes with the item; filter it
+  on `video.languages` if you show it in a language.
+- Approving or withdrawing a video translation triggers a rebuild.
 
 - **Rumble**: only when the CMS has verified the embed address. Build the player only from `rumbleId`.
 - **Facebook** (spec §4, CMS C101): only videos of the office's own page (`SITE_FACEBOOK_PAGES` on this server only; the CMS's social menu does not widen it):

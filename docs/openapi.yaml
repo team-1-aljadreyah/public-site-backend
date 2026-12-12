@@ -186,7 +186,14 @@ components:
         id: { type: string }
         title:
           $ref: '#/components/schemas/L'
-          description: The video's name in the CMS media library (one text, served as ar; en/ku/syr null). ar is null without the public_site_videos view.
+          description: Per language, approved titles only. Today the CMS's single name, as ar only (en/ku/syr null; ar null without the public_site_videos view). Once the CMS has video translations, an approved title per language; ar falls back to the single name.
+        description:
+          $ref: '#/components/schemas/L'
+          description: Per language, plain text with line breaks; null where none (always today).
+        languages:
+          type: array
+          description: The languages the video has a title in (today ar or none). The site shows it only in these.
+          items: { $ref: '#/components/schemas/Lang' }
         platform: { type: string, enum: [rumble, facebook] }
         url: { type: string, format: uri }
         embedUrl: { type: [string, 'null'], description: 'rumble only: https://rumble.com/embed/<id>/' }
@@ -351,7 +358,7 @@ paths:
   /public/videos:
     get:
       summary: Library videos attached to no content item at all, whatever the item's status (an attached video comes with its item, only while the item is public)
-      description: lang is accepted and checked like on every list, but changes nothing. A library video isn't translated (its title is the CMS's one name), so it belongs to every language.
+      description: With lang, only videos with a public title in that language; total and pages count only those. Today the CMS has one name per video, served as the Arabic title, so only lang=ar lists anything; per-language titles once the CMS has approved video translations (docs/backend.md §3.3).
       parameters:
         - { $ref: '#/components/parameters/page' }
         - { $ref: '#/components/parameters/lang' }

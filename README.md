@@ -58,6 +58,7 @@ The app must never use the CMS's own MySQL user. Create a separate one:
 
 ```bash
 php artisan site:grants-sql --user=public_site_ro --host=localhost --database=cms_government   # --schema=v1 for a CMS not yet upgraded
+# --schema=v4 once the CMS has per-language video titles (media_video_translations): adds the public_site_video_texts view
 ```
 
 This prints `CREATE USER … WITH MAX_USER_CONNECTIONS 5` (add `--require-ssl` if the database is on

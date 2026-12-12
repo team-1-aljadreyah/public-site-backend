@@ -150,6 +150,11 @@ final class ChangeFingerprint
         if ($f->videoTitles()) {
             $parts['videoTitles'] = sha1((string) json_encode($db->table(CmsTables::VIDEO_VIEW)->orderBy('id')->get(['id', 'title'])->all()));
         }
+        if ($f->videoTexts()) {
+            // Approved per-language video titles only (the view has no drafts): approval or withdrawal rebuilds.
+            $parts['videoTexts'] = sha1((string) json_encode($db->table(CmsTables::VIDEO_TEXTS_VIEW)->orderBy('media_id')->orderBy('lang')
+                ->get(['media_id', 'lang', 'title', 'description'])->all(), JSON_UNESCAPED_UNICODE));
+        }
         if ($f->settings()) {
             $parts['settings'] = $db->table(CmsTables::SETTINGS_VIEW)->orderBy('group_key')->get(['group_key', 'value_json'])
                 ->map(static fn ($r) => [$r->group_key, sha1((string) $r->value_json)])->all();

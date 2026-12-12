@@ -19,7 +19,7 @@ class GrantsSqlCommand extends Command
         {--password= : Grants mode: password for the user (default: a new random one, printed once)}
         {--max-connections=5 : Grants mode: MAX_USER_CONNECTIONS for the user}
         {--require-ssl : Grants mode: add REQUIRE SSL (when the API and the CMS database are on different servers)}
-        {--schema=v3 : CMS schema: v3 (the live CMS, default), v2 (2026-12-01 upgrade) or v1 (the original)}';
+        {--schema=v3 : CMS schema: v3 (the live CMS, default), v4 (v3 + per-language video titles, once the CMS has media_video_translations), v2 (2026-12-01 upgrade) or v1 (the original)}';
 
     protected $description = 'Print the SQL for DevOps (MySQL 8.0): read-only access to exactly what this app reads, as column grants or as views (cPanel).';
 
@@ -28,8 +28,8 @@ class GrantsSqlCommand extends Command
         $db = (string) $this->option('database');
         $schema = (string) $this->option('schema');
         $mode = (string) $this->option('mode');
-        if (! self::name($db) || ! in_array($schema, ['v1', 'v2', 'v3'], true) || ! in_array($mode, ['grants', 'views'], true)) {
-            $this->error('--database: letters, digits and _ only; --schema: v1, v2 or v3; --mode: grants or views.');
+        if (! self::name($db) || ! in_array($schema, ['v1', 'v2', 'v3', 'v4'], true) || ! in_array($mode, ['grants', 'views'], true)) {
+            $this->error('--database: letters, digits and _ only; --schema: v1, v2, v3 or v4; --mode: grants or views.');
 
             return self::FAILURE;
         }
@@ -116,6 +116,13 @@ class GrantsSqlCommand extends Command
         $this->line("-- Public videos only: their title (the CMS keeps it as the media item's name).");
         $this->line(CmsTables::videoViewSql($db, $db).';');
         $this->line('GRANT SELECT (`'.implode('`, `', CmsTables::VIDEO_VIEW_COLUMNS)."`) ON `{$db}`.`".CmsTables::VIDEO_VIEW."` TO {$user}@{$host};");
+
+        if ($schema === 'v4') {
+            // Approved per-language video texts of public videos only (never drafts or private videos).
+            $this->line('-- Per-language video titles: approved rows of public videos only (needs the CMS\'s '.CmsTables::VIDEO_TEXTS_TABLE.').');
+            $this->line(CmsTables::videoTextsViewSql($db, $db).';');
+            $this->line('GRANT SELECT (`'.implode('`, `', CmsTables::VIDEO_TEXTS_VIEW_COLUMNS)."`) ON `{$db}`.`".CmsTables::VIDEO_TEXTS_VIEW."` TO {$user}@{$host};");
+        }
 
         return self::SUCCESS;
     }

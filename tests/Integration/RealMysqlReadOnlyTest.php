@@ -15,6 +15,7 @@ declare(strict_types=1);
 */
 
 use App\Modules\Cms\CmsConnection;
+use App\Modules\Cms\CmsFeatures;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
@@ -338,4 +339,35 @@ it('works on shared cPanel hosting: views made by the CMS account user, our user
         $admin->statement("DROP USER IF EXISTS '{$reader}'@'%'");
         $admin->statement("DROP DATABASE IF EXISTS `{$views}`");
     }
+})->group('mysql');
+
+it('reads per-language video titles (schema v4) only through the view: approved rows of public videos, never the CMS table', function () {
+    if (CmsSchema::version() !== 'v3') {
+        $this->markTestSkipped('Per-language video titles build on the live CMS (v3).');
+    }
+    $admin = DB::connection('it_admin');
+    // The table the CMS will add (proposed), then the v4 SQL exactly as DevOps will run it.
+    $admin->statement('CREATE TABLE `media_video_translations` (`id` bigint unsigned auto_increment primary key, `media_id` varchar(64) not null, '
+        ."`lang` varchar(8) not null, `title` varchar(500) not null default '', `description` text null, `status` varchar(16) not null default 'draft')");
+    $video = fn (string $id, string $visibility) => ['id' => $id, 'uuid' => "u-{$id}", 'kind' => 'video', 'disk' => 'facebook',
+        'original_filename' => 'اسم', 'size_label' => 'Facebook', 'visibility' => $visibility, 'uploaded_at' => now()];
+    $admin->table('media_assets')->insert([$video('m_pub', 'public'), $video('m_priv', 'private')]);
+    $admin->table('media_video_translations')->insert([
+        ['media_id' => 'm_pub', 'lang' => 'en', 'title' => 'Approved', 'description' => 'd', 'status' => 'approved'],
+        ['media_id' => 'm_pub', 'lang' => 'ku', 'title' => 'DRAFT-KU', 'description' => null, 'status' => 'draft'],
+        ['media_id' => 'm_priv', 'lang' => 'en', 'title' => 'PRIVATE-EN', 'description' => null, 'status' => 'approved'],
+    ]);
+    Artisan::call('site:grants-sql', ['--user' => $this->itUser, '--host' => '%', '--database' => $this->itDb, '--password' => $this->itPassword, '--schema' => 'v4']);
+    foreach (explode("\n", Artisan::output()) as $line) {
+        $line = trim($line);
+        if ($line !== '' && ! str_starts_with($line, '--') && ! str_starts_with($line, 'CREATE USER')) {
+            $admin->unprepared(rtrim($line, ';'));
+        }
+    }
+
+    $rows = DB::connection('cms')->table('public_site_video_texts')->get(['media_id', 'lang', 'title'])->all();
+
+    expect(array_map(static fn ($r) => [$r->media_id, $r->lang, $r->title], $rows))->toBe([['m_pub', 'en', 'Approved']])
+        ->and(fn () => DB::connection('cms')->table('media_video_translations')->get())->toThrow(QueryException::class)
+        ->and(app(CmsFeatures::class)->videoTexts())->toBeTrue();
 })->group('mysql');

@@ -92,6 +92,12 @@ final class CmsFeatures
         return $this->table(CmsTables::VIDEO_VIEW);
     }
 
+    /** Per-language video titles (the public_site_video_texts view, site:grants-sql --schema=v4). */
+    public function videoTexts(): bool
+    {
+        return $this->table(CmsTables::VIDEO_TEXTS_VIEW);
+    }
+
     /**
      * The public_site_media view (created by `site:grants-sql`) AND the public media address
      * (SITE_MEDIA_BASE_URL, the CMS's AWS_URL): media library ids become real image URLs.
@@ -114,6 +120,7 @@ final class CmsFeatures
             'albums' => $this->albums(),
             'video length/platform' => $this->videoDetails(),
             'media library' => $this->mediaLibrary(),
+            'per-language video titles' => $this->videoTexts(),
         ];
     }
 

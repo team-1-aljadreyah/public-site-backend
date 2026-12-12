@@ -20,7 +20,12 @@ use Illuminate\Support\Facades\Log;
  * otherwise the item simply has no video. YouTube never.
  *
  * Shape (docs/backend.md §3.3):
- *   { id, title, platform: "rumble"|"facebook", url, embedUrl, rumbleId, art, cover, length, captions, transcript }
+ *   { id, title, description, languages, platform: "rumble"|"facebook", url, embedUrl, rumbleId, art, cover, length, captions, transcript }
+ *
+ * Titles: per language from the CMS's approved video translations once it has them (the
+ * public_site_video_texts view, schema v4); until then (and for Arabic without an approved Arabic
+ * translation) the CMS's single name, as Arabic only. A video is available in the languages it has a
+ * title in (`languages`).
  */
 final class VideoRepository
 {
@@ -118,15 +123,7 @@ final class VideoRepository
         }
         app(MediaLibrary::class)->prefetch($rows->pluck('art')->all());
 
-        // The video's name in the CMS media library (one text, not translated): served as Arabic.
-        $titles = [];
-        if (app(CmsFeatures::class)->videoTitles()) {
-            foreach ($rows->pluck('media_id')->chunk(500) as $chunk) {
-                foreach (V::db()->table(CmsTables::VIDEO_VIEW)->whereIn('id', $chunk->all())->get(['id', 'title']) as $t) {
-                    $titles[$t->id] = self::title($t->title);
-                }
-            }
-        }
+        $texts = $this->texts($rows->pluck('media_id')->map(static fn ($id): string => (string) $id)->all());
 
         $captions = $this->captions($rows->pluck('media_id')->all());
 
@@ -143,7 +140,7 @@ final class VideoRepository
             $ref = Media::ref($row->art);
             $out[$row->media_id] = [
                 'id' => $row->media_id,
-                'title' => ['ar' => $titles[$row->media_id] ?? null, 'en' => null, 'ku' => null, 'syr' => null],
+                ...$texts[(string) $row->media_id],
                 'platform' => $link['platform'],
                 'url' => $link['url'],
                 'embedUrl' => $link['embedUrl'] ?? null,
@@ -197,6 +194,55 @@ final class VideoRepository
         return $captions;
     }
 
+    /**
+     * Each video's public texts and the languages it is available in (has a title in):
+     * - from the approved per-language translations (public_site_video_texts), when the CMS has them;
+     * - Arabic without an approved Arabic title: the CMS's single name (public_site_videos).
+     * Drafts and translations in review are never in the view, so they never count.
+     *
+     * @param  list<string>  $ids
+     * @return array<string, array{title: array<string, ?string>, description: array<string, ?string>, languages: list<string>}>
+     */
+    public function texts(array $ids): array
+    {
+        $features = app(CmsFeatures::class);
+        $single = [];
+        $byLang = [];
+        foreach (array_chunk(array_values(array_unique($ids)), 500) as $chunk) {
+            if ($features->videoTitles()) {
+                foreach (V::db()->table(CmsTables::VIDEO_VIEW)->whereIn('id', $chunk)->get(['id', 'title']) as $t) {
+                    $single[(string) $t->id] = self::title($t->title);
+                }
+            }
+            if ($features->videoTexts()) {
+                foreach (V::db()->table(CmsTables::VIDEO_TEXTS_VIEW)->whereIn('media_id', $chunk)->whereIn('lang', Text::LANGS)
+                    ->get(['media_id', 'lang', 'title', 'description']) as $t) {
+                    $byLang[(string) $t->media_id][(string) $t->lang] = [self::title($t->title), self::description($t->description)];
+                }
+            }
+        }
+
+        $out = [];
+        foreach ($ids as $id) {
+            $title = $description = [];
+            foreach (Text::LANGS as $lang) {
+                [$t, $d] = $byLang[$id][$lang] ?? [null, null];
+                if ($t === null && $lang === V::ORIGINAL_LANG) {
+                    [$t, $d] = [$single[$id] ?? null, null];
+                }
+                $title[$lang] = $t;
+                $description[$lang] = $t !== null ? $d : null; // no title in a language: nothing in it
+            }
+            $out[$id] = [
+                'title' => $title,
+                'description' => $description,
+                'languages' => array_keys(array_filter($title, static fn (?string $t): bool => $t !== null)),
+            ];
+        }
+
+        return $out;
+    }
+
     /** Plain text, one line, at most 200 characters; empty → null. */
     private static function title(mixed $v): ?string
     {
@@ -206,5 +252,18 @@ final class VideoRepository
         $v = trim((string) preg_replace('/\s+/u', ' ', (string) preg_replace('/\p{C}/u', '', $v)));
 
         return $v !== '' ? mb_substr($v, 0, 200) : null;
+    }
+
+    /** Plain text (line breaks kept), at most 2000 characters; empty → null. */
+    private static function description(mixed $v): ?string
+    {
+        if (! is_string($v) || ! mb_check_encoding($v, 'UTF-8')) {
+            return null;
+        }
+        $v = str_replace(["\r\n", "\r"], "\n", $v);
+        $v = (string) preg_replace('/[^\P{C}\n]/u', '', $v);
+        $v = trim((string) preg_replace(['/[^\S\n]+/u', '/\n{3,}/'], [' ', "\n\n"], $v));
+
+        return $v !== '' ? mb_substr($v, 0, 2000) : null;
     }
 }

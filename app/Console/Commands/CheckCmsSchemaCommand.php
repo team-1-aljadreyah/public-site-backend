@@ -40,7 +40,7 @@ class CheckCmsSchemaCommand extends Command
             $this->info('CMS database session: read-only.');
         }
 
-        ['core' => $core, 'v2' => $v2, 'v3' => $v3] = CmsTables::missing();
+        ['core' => $core, 'v2' => $v2, 'v3' => $v3, 'videoTexts' => $videoTexts] = CmsTables::missing();
 
         if ($core !== []) {
             $this->error('CMS schema changed. Missing or not readable:');
@@ -63,6 +63,14 @@ class CheckCmsSchemaCommand extends Command
         }
         if (! $features->mediaLibrary() && $v3 === []) {
             $this->warn('Media library pictures are off: set SITE_MEDIA_BASE_URL (the CMS\'s public media address).');
+        }
+
+        // Per-language video titles: not in the CMS yet (proposed: docs/backend.md §3.3).
+        if ($videoTexts === []) {
+            $this->info('Per-language video titles: on (approved titles from '.CmsTables::VIDEO_TEXTS_VIEW.').');
+        } else {
+            $this->warn('Per-language video titles: not yet. Videos have the CMS\'s single name, in Arabic only. When the CMS has '
+                .CmsTables::VIDEO_TEXTS_TABLE.', run php artisan site:grants-sql --schema=v4 (creates '.CmsTables::VIDEO_TEXTS_VIEW.').');
         }
 
         $fail = ($this->option('require-v2') && $v2 !== []) || ($this->option('require-v3') && ($v2 !== [] || $v3 !== []));

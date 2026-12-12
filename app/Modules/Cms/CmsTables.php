@@ -94,6 +94,19 @@ final class CmsTables
      * else. The content_items view there has published rows only, so without this the videos of
      * draft or scheduled items would look unattached and be listed on /public/videos.
      */
+    /**
+     * Per-language video titles and descriptions (proposed to the CMS, not in it yet: docs/backend.md
+     * §3.3). The CMS table and the view over it: only APPROVED rows of PUBLIC videos, so drafts and
+     * private videos never reach our user. Created by site:grants-sql --schema=v4 once the CMS has the table.
+     */
+    public const VIDEO_TEXTS_TABLE = 'media_video_translations';
+
+    public const VIDEO_TEXTS_TABLE_COLUMNS = ['media_id', 'lang', 'title', 'description', 'status'];
+
+    public const VIDEO_TEXTS_VIEW = 'public_site_video_texts';
+
+    public const VIDEO_TEXTS_VIEW_COLUMNS = ['media_id', 'lang', 'title', 'description'];
+
     public const VIDEO_LINKS_VIEW = 'public_site_video_links';
 
     public const VIDEO_LINKS_VIEW_COLUMNS = ['video_id'];
@@ -128,8 +141,9 @@ final class CmsTables
     public static function mediaViewSql(string $source, string $target, string $version): string
     {
         $dims = static fn (int $part): string => "CAST(NULLIF(SUBSTRING_INDEX(REPLACE(`dims`, '×', 'x'), 'x', {$part}), '') AS UNSIGNED)";
-        $width = $version === 'v3' ? "COALESCE(`w`, {$dims(1)})" : $dims(1);
-        $height = $version === 'v3' ? "COALESCE(`h`, {$dims(-1)})" : $dims(-1);
+        $live = in_array($version, ['v3', 'v4'], true);
+        $width = $live ? "COALESCE(`w`, {$dims(1)})" : $dims(1);
+        $height = $live ? "COALESCE(`h`, {$dims(-1)})" : $dims(-1);
 
         return "CREATE OR REPLACE ALGORITHM=MERGE SQL SECURITY DEFINER VIEW `{$target}`.`".self::MEDIA_VIEW.'` AS '
             ."SELECT `id`, `kind`, `object_key` AS `storage_key`, {$width} AS `width`, {$height} AS `height`, "
@@ -147,6 +161,17 @@ final class CmsTables
         return "CREATE OR REPLACE ALGORITHM=MERGE SQL SECURITY DEFINER VIEW `{$target}`.`".self::VIDEO_VIEW.'` AS '
             .'SELECT `id`, `original_filename` AS `title`, `updated_at` '
             ."FROM `{$source}`.`media_assets` WHERE `visibility` = 'public' AND `kind` = 'video'";
+    }
+
+    /** Approved per-language texts of public videos only (schema v4: needs the CMS's media_video_translations). */
+    public static function videoTextsViewSql(string $source, string $target): string
+    {
+        return "CREATE OR REPLACE ALGORITHM=MERGE SQL SECURITY DEFINER VIEW `{$target}`.`".self::VIDEO_TEXTS_VIEW.'` AS '
+            .'SELECT `t`.`media_id`, `t`.`lang`, `t`.`title`, `t`.`description` '
+            ."FROM `{$source}`.`".self::VIDEO_TEXTS_TABLE.'` `t` '
+            ."JOIN `{$source}`.`media_assets` `a` ON `a`.`id` = `t`.`media_id` "
+            ."WHERE `t`.`status` = 'approved' AND `t`.`lang` IN ('ar', 'en', 'ku', 'syr') "
+            ."AND `a`.`visibility` = 'public' AND `a`.`kind` = 'video'";
     }
 
     public static function videoLinksViewSql(string $source, string $target): string
@@ -208,6 +233,10 @@ final class CmsTables
         $out[] = self::videoViewSql($cms, $views);
         $out[] = self::videoLinksViewSql($cms, $views);
 
+        if ($version === 'v4') {
+            $out[] = self::videoTextsViewSql($cms, $views);
+        }
+
         return $out;
     }
 
@@ -226,7 +255,7 @@ final class CmsTables
      * What's missing for each schema level. Core problems break the app; v2 problems only switch
      * features off.
      *
-     * @return array{core: list<string>, v2: list<string>, v3: list<string>}
+     * @return array{core: list<string>, v2: list<string>, v3: list<string>, videoTexts: list<string>}
      */
     public static function missing(): array
     {
@@ -260,6 +289,8 @@ final class CmsTables
             'core' => $check($core),
             'v2' => $check([...self::V2, self::SETTINGS_VIEW => self::SETTINGS_VIEW_COLUMNS]),
             'v3' => $check([...self::V3, self::MEDIA_VIEW => self::MEDIA_VIEW_COLUMNS, self::VIDEO_VIEW => self::VIDEO_VIEW_COLUMNS]),
+            // Not a schema level the app needs: per-language video titles, once the CMS has them.
+            'videoTexts' => $check([self::VIDEO_TEXTS_VIEW => self::VIDEO_TEXTS_VIEW_COLUMNS]),
         ];
     }
 }

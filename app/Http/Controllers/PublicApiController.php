@@ -110,12 +110,12 @@ class PublicApiController extends Controller
      * attached to any item, whatever the item's status (draft, scheduled, expired), is left out: it
      * appears with its item in /public/content when, and only while, the item is public.
      * If the attached videos can't be known (views mode without public_site_video_links), none is listed.
-     * ?lang is accepted (and checked) like on every list, but changes nothing: a library video isn't
-     * translated (its title is the CMS's one name), so it belongs to every language.
+     * With ?lang, only videos with a public title in that language (VideoRepository::texts): today
+     * Arabic only (the CMS's single name), per language once the CMS has video translations.
      */
     public function videos(Request $request): JsonResponse
     {
-        ['page' => $page] = $this->listQuery($request);
+        ['page' => $page, 'lang' => $lang] = $this->listQuery($request);
 
         $attached = $this->videos->attachedIds();
         if ($attached === null) {
@@ -123,6 +123,10 @@ class PublicApiController extends Controller
         }
         // Page on ids first, then load only that page (captions and transcripts are heavy).
         $ids = $attached === null ? [] : array_values(array_filter($this->videos->libraryIds(), static fn (string $id): bool => ! isset($attached[$id])));
+        if ($lang !== null) {
+            $texts = $this->videos->texts($ids);
+            $ids = array_values(array_filter($ids, static fn (string $id): bool => in_array($lang, $texts[$id]['languages'], true)));
+        }
         [$pageIds, $meta] = $this->paginate($ids, $page);
         $videos = $this->videos->byIds($pageIds);
 
